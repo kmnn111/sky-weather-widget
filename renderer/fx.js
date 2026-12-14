@@ -63,14 +63,16 @@ const FX = (() => {
   /* ---------- 太阳 / 月亮轨迹 ----------
      位置用 transform 位移 + 过渡（合成层驱动，不触发重绘）；
      旧实现动画 left/top 会让日月带着大号光晕阴影每帧重绘 55 秒 → 明显卡顿。 */
-  function placeCelestial(sunrise, sunset) {
+  function placeCelestial(sunrise, sunset, refNow) {
     const sun = document.getElementById('sun');
     const moon = document.getElementById('moon');
     if (!sun || !moon) return;
-    const now = Date.now();
+    const now = (refNow instanceof Date && Number.isFinite(refNow.getTime())) ? refNow.getTime() : Date.now();
     const parse = s => {
       if (typeof s !== 'string') return NaN;
-      const t = new Date(s.replace(' ', 'T') + ':00').getTime();
+      const clean = s.trim().replace(' ', 'T');
+      const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(clean) ? clean + ':00' : clean;
+      const t = new Date(iso).getTime();
       return Number.isFinite(t) ? t : NaN;
     };
     const r = parse(sunrise), set = parse(sunset);
@@ -92,13 +94,14 @@ const FX = (() => {
       el._px = x; el._py = y;
     };
 
-    if (dayT >= 0 && dayT <= 1) {
+    if (!night && dayT >= 0 && dayT <= 1) {
       sun.style.opacity = '1'; moon.style.opacity = '0';
-      put(sun, 8 + dayT * 84, 46 - Math.sin(dayT * Math.PI) * 34);
+      // 轨迹收束在首屏上方天空带（10%~23% 高度），避免低角度落到大字温度或时钟正后方干扰阅读
+      put(sun, 16 + dayT * 70, 23 - Math.sin(dayT * Math.PI) * 13);
     } else {
       sun.style.opacity = '0'; moon.style.opacity = '1';
       const t = ((nightT % 1) + 1) % 1;
-      put(moon, 8 + t * 84, 42 - Math.sin(t * Math.PI) * 30);
+      put(moon, 18 + t * 66, 22 - Math.sin(t * Math.PI) * 12);
     }
   }
 

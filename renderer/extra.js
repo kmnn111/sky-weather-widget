@@ -115,10 +115,10 @@
     else name = '残月';
     return { age, illum, name, waxing: age < SYN / 2 };
   }
-  // 找当前小时在 hourly.time 的下标
+  // 找当前小时在 hourly.time 的下标（按目标城市当地时区对齐）
   function hourIdx(times) {
     if (!times || !times.length) return 0;
-    const d = new Date();
+    const d = (U() && U().cityNow) ? U().cityNow(window.__extraWeather) : new Date();
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:00`;
     const i = times.indexOf(key);
     if (i >= 0) return i;
@@ -308,7 +308,7 @@
   function renderMoon() {
     const el = $('modMoon');
     if (!el) return;
-    const now = new Date();
+    const now = (U() && U().cityNow) ? U().cityNow(window.__extraWeather) : new Date();
     const m = moonInfo(now);
     const w = (window.__extraWeather && window.__extraWeather.daily) || null;
     let sunRow = '';
@@ -343,7 +343,7 @@
       body.innerHTML = '<div class="x-adv">历史气候数据加载中…</div>';
       return;
     }
-    const now = new Date();
+    const now = (U() && U().cityNow) ? U().cityNow(w) : new Date();
     const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const hd = archiveData.hist.daily || {};
     const times = hd.time || [], means = hd.temperature_2m_mean || [];
@@ -477,6 +477,25 @@
       body.innerHTML = '<div class="x-adv">还没有保存的地点，去设置里添加</div>';
       return;
     }
+    let extraHtml = '';
+    if (locs.length <= 2) {
+      const w = window.__extraWeather;
+      if (w && w.current && w.daily) {
+        const sr = (w.daily.sunrise && w.daily.sunrise[0] || '').slice(11) || '--:--';
+        const ss = (w.daily.sunset && w.daily.sunset[0] || '').slice(11) || '--:--';
+        const feel = tC(w.current.apparent_temperature != null ? w.current.apparent_temperature : w.current.temperature_2m);
+        const hum = Math.round(Number(w.current.relative_humidity_2m) || 0) + '%';
+        extraHtml = `<div class="x-city-brief">
+          <div class="x-cb-grid">
+            <div><span>体感温度</span><b>${feel}</b></div>
+            <div><span>相对湿度</span><b>${hum}</b></div>
+            <div><span>今日日出</span><b>${sr}</b></div>
+            <div><span>今日日落</span><b>${ss}</b></div>
+          </div>
+          <div class="x-cb-tip">收藏常去城市后，点击列表即可一键秒切主视图</div>
+        </div>`;
+      }
+    }
     body.innerHTML = locs.slice(0, 8).map(l => {
       const cc = cityCache[l.id];
       const cm = condMini(cc && cc.code);
@@ -485,7 +504,7 @@
         <span class="x-cname">${esc(l.name)}</span>
         <span class="x-ccond">${cm.txt}</span>
         <b>${cc ? tC(cc.t) : '--'}</b></div>`;
-    }).join('') + `<div class="x-addrow" data-addcity>＋ 添加城市（设置面板）</div>`;
+    }).join('') + `<div class="x-addrow" data-addcity>＋ 添加城市（设置面板）</div>` + extraHtml;
     body.querySelectorAll('[data-cid]').forEach(r => {
       r.addEventListener('click', () => {
         const id = r.getAttribute('data-cid');
@@ -545,7 +564,7 @@
     const w = window.__extraWeather;
     const m = w && w.minutely_15;
     if (!m || !m.time || !m.time.length || !m.precipitation) return '';
-    const now = new Date();
+    const now = (U() && U().cityNow) ? U().cityNow(w) : new Date();
     const p2 = v => String(v).padStart(2, '0');
     const nowStr = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}T${p2(now.getHours())}:${p2(Math.floor(now.getMinutes() / 15) * 15)}`;
     let idx = m.time.indexOf(nowStr);
@@ -706,11 +725,17 @@
   }
   // — 自定义提醒（规则引擎：模板内置，每条 6h 冷却防轰炸） —
   const ALERT_TPL = [
-    { id: 'tpl_rain', type: 'rain', threshold: 0.1, lead: 60, enabled: true, label: '降雨前提醒带伞' },
-    { id: 'tpl_cold', type: 'tempBelow', threshold: 10, lead: 0, enabled: true, label: '气温跌破 10° 提醒加衣' },
-    { id: 'tpl_uv', type: 'uv', threshold: 6, lead: 0, enabled: true, label: '紫外线过强提醒防晒' },
-    { id: 'tpl_wind', type: 'wind', threshold: 10, lead: 0, enabled: true, label: '大风提醒收衣物' }
+    { id: 'tpl_rain', type: 'rain', threshold: 0.1, lead: 60, enabled: true, label: '降雨带伞提醒' },
+    { id: 'tpl_cold', type: 'tempBelow', threshold: 10, lead: 0, enabled: true, label: '低温添衣提醒' },
+    { id: 'tpl_uv', type: 'uv', threshold: 6, lead: 0, enabled: true, label: '紫外线防晒提醒' },
+    { id: 'tpl_wind', type: 'wind', threshold: 10, lead: 0, enabled: true, label: '大风防风提醒' }
   ];
+  const TPL_TITLES = {
+    tpl_rain: '降雨带伞提醒',
+    tpl_cold: '低温添衣提醒',
+    tpl_uv: '紫外线防晒提醒',
+    tpl_wind: '大风防风提醒'
+  };
   const alertFired = {}; // id -> ts
   function alertsList() {
     const st = window.__extraSettings || {};
@@ -723,9 +748,10 @@
     const list = alertsList();
     body.innerHTML = list.map((a2, i) => {
       const desc = alertDesc(a2);
+      const title = alertLabel(a2);
       return `<div class="x-alertrow">
         <span class="x-switch ${a2.enabled ? 'on' : ''}" data-alert="${i}"><i></i></span>
-        <div><b>${esc(alertLabel(a2))}</b><small>${esc(desc)}</small></div></div>`;
+        <div><b>${esc(title)}</b>${title !== desc ? `<small>${esc(desc)}</small>` : ''}</div></div>`;
     }).join('') + `<div class="x-addrow" data-alertadd>＋ 新建提醒规则</div>`;
     body.querySelectorAll('[data-alert]').forEach(sw => {
       sw.addEventListener('click', async () => {
@@ -746,8 +772,8 @@
       renderAlerts();
     });
   }
-  // 内置模板的落盘 label 是 °C/m/s 文案；改单位后改用实时换算的 desc，避免显示与规则不符
-  const alertLabel = a2 => (a2.id && String(a2.id).indexOf('tpl_') === 0 ? alertDesc(a2) : (a2.label || alertDesc(a2)));
+  // 内置模板统一使用无单位短标题（TPL_TITLES），具体带单位阈值由下方 desc 实时换算展示，不再重复打印两行相同文字
+  const alertLabel = a2 => (a2.id && TPL_TITLES[a2.id]) ? TPL_TITLES[a2.id] : (a2.label || alertDesc(a2));
   function alertDesc(a2) {
     switch (a2.type) {
       case 'rain': return '未来 ' + (a2.lead || 60) + ' 分钟内有雨时通知';

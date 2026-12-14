@@ -40,13 +40,22 @@
       const v = Number(kmh) || 0, u = this.mode();
       if (u === 'ms') return { num: (v / 3.6).toFixed(1), unit: 'm/s' };
       if (u === 'kmh') return { num: String(Math.round(v)), unit: 'km/h' };
-      return { num: String(window.Weather ? Weather.windLevel(v) : 0), unit: '级' };
+      return { num: String(Weather ? Weather.windLevel(v) : 0), unit: '级' };
     },
     windText(kmh) {
       const p = this.windParts(kmh);
       return p.unit === '级' ? p.num + '级' : p.num + ' ' + p.unit;
     },
-    windFromMs(ms) { return this.windText((Number(ms) || 0) * 3.6); } // 提醒规则阈值以 m/s 存储
+    windFromMs(ms) { return this.windText((Number(ms) || 0) * 3.6); }, // 提醒规则阈值以 m/s 存储
+    // 跨时区对齐：Open-Meteo 返回无后缀的当地墙钟 ISO 字符串，按 utc_offset_seconds 换算目标城市当前墙钟 Date
+    cityNow(w) {
+      const now = new Date();
+      const docW = w || (state.data && state.data.weather);
+      if (!docW || !Number.isFinite(Number(docW.utc_offset_seconds))) return now;
+      const localOff = -now.getTimezoneOffset() * 60;
+      const diffMs = (Number(docW.utc_offset_seconds) - localOff) * 1000;
+      return Math.abs(diffMs) < 1000 ? now : new Date(now.getTime() + diffMs);
+    }
   };
   window.SkyUnits = SkyUnits;
 
@@ -108,16 +117,16 @@
 
   let flipTimer = null;
   function updateSky() {
-    const now = new Date();
     const w = state.data && state.data.weather;
+    const now = SkyUnits.cityNow(w);
     const isDay = computeIsDay(w, now);
     const group = w && w.current ? Weather.codeInfo(Number(w.current.weather_code) || 0, isDay).group : 'clear';
-    // setMode 统一设置 night 并重绘天空，paintSky 不再按钟点猜昼夜
+    // setMode 统一设置 night 并重绘天空，paintSky 按目标城市当地时段渲染
     FX.setMode(group, isDay, now);
     // 降级/合并源可能只回部分分段：日月定位与翻转定时器都必须逐段判空
     const sr = w && w.daily && w.daily.sunrise && w.daily.sunrise[0];
     const ss = w && w.daily && w.daily.sunset && w.daily.sunset[0];
-    if (sr && ss) FX.placeCelestial(sr, ss);
+    if (sr && ss) FX.placeCelestial(sr, ss, now);
     // 日落后整个界面切换到星空/黑夜暗色调（body.night 覆盖主题变量，纯 CSS 过渡）
     document.body.classList.toggle('night', !isDay);
     updateTrayTemp(); // 昼夜翻转 → 托盘温度图标配色跟着换（fingerprint 保证不重复发 IPC）
@@ -144,11 +153,13 @@
   function renderHero() {
     const w = state.data.weather;
     const c = w.current, d = w.daily;
-    const info = Weather.codeInfo(c.weather_code, computeIsDay(w, new Date()));
+    const cNow = SkyUnits.cityNow(w);
+    const isDay = computeIsDay(w, cNow);
+    const info = Weather.codeInfo(c.weather_code, isDay);
     $('tempNow').textContent = Math.round(SkyUnits.num(c.temperature_2m));
     $('nowIcon').innerHTML = `<span class="big-icon">${Icons.svg(info.icon, 28)}</span>`;
     $('condText').textContent = info.text;
-    const sunInfo = computeIsDay(w, new Date())
+    const sunInfo = isDay
       ? (d.sunset[0] ? ` · 日落 ${d.sunset[0].slice(11)}` : '')
       : (d.sunrise[0] ? ` · 日出 ${d.sunrise[0].slice(11)}` : '');
     $('tempRange').textContent = `最高 ${SkyUnits.temp(d.temperature_2m_max[0])} / 最低 ${SkyUnits.temp(d.temperature_2m_min[0])}${sunInfo}`;
@@ -160,7 +171,7 @@
       ['气压', `${Math.round(c.pressure_msl)} hPa`]
     ];
     // 朝晚霞概率：作为实况条下方一行轻巧副条展示（不破坏 4 栏对称，同时保留朝/晚霞信息）
-    const glow = computeGlow(w, new Date());
+    const glow = computeGlow(w, cNow);
     const glowParts = [];
     if (glow.dawn) glowParts.push(`<span>朝霞 <b>${esc(glow.dawn.label)}</b></span>`);
     if (glow.dusk) glowParts.push(`<span>晚霞 <b>${esc(glow.dusk.label)}</b></span>`);
@@ -219,7 +230,7 @@
 
   function renderHourly() {
     const w = state.data.weather;
-    const now = new Date();
+    const now = SkyUnits.cityNow(w);
     const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:00`;
     let idx = w.hourly.time.indexOf(nowStr);
     if (idx < 0) idx = w.hourly.time.findIndex(t => t >= nowStr);
@@ -277,10 +288,12 @@
         const ph = Math.max(1.5, (pops[i] / 100) * 12);
         bars += `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${(VH - padB + 3 - ph).toFixed(1)}" width="${bw.toFixed(1)}" height="${ph.toFixed(1)}" rx="1.5" class="tr-pop"/>`;
       } else {
-        // 端点用 start/end 锚定贴边，不钳位防挤字
+        // 端点用 start/end 锚定贴边；每 3 小时显示一次 0% 数字，中间槽位以细微基线圆点代替拥挤文字（DOM 仍保留 .tr-zero 供完整性校验）
         const anchor = i === 0 ? 'start' : (i === n - 1 ? 'end' : 'middle');
         const lx = i === 0 ? 1 : (i === n - 1 ? VW - 1 : x(i));
-        zeros += `<text x="${lx.toFixed(1)}" y="${VH - 13}" class="tr-zero" text-anchor="${anchor}">0%</text>`;
+        const showTxt = (i === 0 || i === n - 1 || i % 3 === 0) && !(i === n - 1 && (n - 1) % 3 !== 0 && n > 4);
+        zeros += `<text x="${lx.toFixed(1)}" y="${VH - 13}" class="tr-zero${showTxt ? '' : ' tr-zero-skip'}" text-anchor="${anchor}">0%</text>`;
+        if (!showTxt) zeros += `<circle cx="${lx.toFixed(1)}" cy="${VH - 15.5}" r="1.15" class="tr-zdot"/>`;
       }
     }
     // 横轴时间刻度：「现在」+ 每 6 小时整点，配浅色参考线（曲线点可对到钟点，和下方卡片时间对得上）
@@ -315,7 +328,7 @@
     const w = state.data && state.data.weather;
     const m = w && w.minutely_15;
     if (!m || !m.time || !m.time.length || !m.precipitation) { el.innerHTML = ''; return; }
-    const now = new Date();
+    const now = SkyUnits.cityNow(w);
     const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(Math.floor(now.getMinutes() / 15) * 15)}`;
     let idx = m.time.indexOf(nowStr);
     if (idx < 0) idx = m.time.findIndex(t => t >= nowStr);
@@ -788,7 +801,8 @@
       return;
     }
     const c = w.current;
-    const isDay = computeIsDay(w, new Date());
+    const cNow = SkyUnits.cityNow(w);
+    const isDay = computeIsDay(w, cNow);
     const info = Weather.codeInfo(c.weather_code, isDay);
     $('pillTemp').textContent = Math.round(SkyUnits.num(c.temperature_2m));
     $('pillIcon').innerHTML = Icons.svg(info.icon, 32); // 内置光芒旋转/雨滴下落/云朵浮动动画
@@ -799,7 +813,7 @@
     let rainTip = '';
     const m = w.minutely_15;
     if (m && m.time && m.precipitation) {
-      const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(Math.floor(now.getMinutes() / 15) * 15)}`;
+      const nowStr = `${cNow.getFullYear()}-${pad(cNow.getMonth() + 1)}-${pad(cNow.getDate())}T${pad(cNow.getHours())}:${pad(Math.floor(cNow.getMinutes() / 15) * 15)}`;
       let idx = m.time.indexOf(nowStr);
       if (idx < 0) idx = m.time.findIndex(t => t >= nowStr);
       if (idx >= 0) {
@@ -1685,6 +1699,8 @@
     document.querySelectorAll('.drag').forEach(el => {
       el.addEventListener('mousedown', e => {
         if (e.button !== 0) return;
+        // 顶栏按钮 / 地点胶囊等 .no-drag 子控件严禁触发 JS 拖拽兜底
+        if (e.target && e.target.closest && e.target.closest('.no-drag, button, input, select, textarea, a, label')) return;
         dragging = true;
         e.preventDefault();               // 避免拖动时选中文字
         sky.winDragEnd();                 // 先作废旧基准：上次拖拽若丢了 up，按旧基准续算会整窗回跳

@@ -19,14 +19,6 @@
     <div id="sun"></div>
     <div id="moon"></div>
     <div class="clouds"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i></div>
-    <svg class="sky-birds" width="68" height="22" viewBox="0 0 68 22" fill="none" aria-hidden="true">
-      <path d="M2 9q4.5-4.5 9 0q4.5-4.5 9 0"/><path d="M33 15q3.5-3.5 7 0q3.5-3.5 7 0"/><path d="M51 5q2.8-2.8 5.6 0q2.8-2.8 5.6 0"/>
-    </svg>
-    <svg class="sky-hills" viewBox="0 0 480 120" preserveAspectRatio="none" aria-hidden="true">
-      <path class="hill-far" d="M0 68C72 38 152 50 222 64s148 4 258-28V120H0z"/>
-      <path class="hill-mid" d="M0 92c92-26 172-12 252 0s148 4 228-14V120H0z"/>
-      <path class="hill-near" d="M0 112c120-14 260-14 480-4V120H0z"/>
-    </svg>
   </div>
   <canvas id="fx"></canvas>
 
@@ -45,8 +37,18 @@
   <!-- ======== 组件内容 ======== -->
   <main id="widget">
 
-    <!-- 头部：开放式天光首屏（天空直接作为画布，底部 4 栏磨砂实况条） -->
+    <!-- 头部：开放式天光首屏（天空直接作为画布，远山随首屏滚动不穿帮，底部 4 栏磨砂实况条） -->
     <header class="hero ls-hero">
+      <div class="hero-scenery" aria-hidden="true">
+        <svg class="sky-birds" width="68" height="22" viewBox="0 0 68 22" fill="none">
+          <path d="M2 9q4.5-4.5 9 0q4.5-4.5 9 0"/><path d="M33 15q3.5-3.5 7 0q3.5-3.5 7 0"/><path d="M51 5q2.8-2.8 5.6 0q2.8-2.8 5.6 0"/>
+        </svg>
+        <svg class="sky-hills" viewBox="0 0 480 120" preserveAspectRatio="none">
+          <path class="hill-far" d="M0 68C72 38 152 50 222 64s148 4 258-28V120H0z"/>
+          <path class="hill-mid" d="M0 92c92-26 172-12 252 0s148 4 228-14V120H0z"/>
+          <path class="hill-near" d="M0 112c120-14 260-14 480-4V120H0z"/>
+        </svg>
+      </div>
       <div class="hero-nav drag">
         <button class="ls-loc-pill no-drag" id="btnSwitchLoc" title="点击切换或搜索地点">
           <span class="loc-pin-ico" data-ui="pin"></span>

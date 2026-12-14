@@ -45,7 +45,7 @@ const Weather = (() => {
 
   /* ---------- 风向 / 风力 ---------- */
   const WIND_DIR = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
-  const windDir = deg => WIND_DIR[Math.round(((deg || 0) % 360) / 45) % 8] + '风';
+  const windDir = deg => WIND_DIR[Math.round((((Number(deg) || 0) % 360 + 360) % 360) / 45) % 8] + '风';
   const windLevel = kmh => {
     if (!Number.isFinite(Number(kmh))) return 0;
     const v = Number(kmh);
@@ -237,4 +237,5 @@ const Weather = (() => {
   return { WMO, codeInfo, windDir, windLevel, calcAQI, clothing, travel, uv, carWash, sport, cold, buildAlerts, summarizeDaily };
 })();
 
+if (typeof window !== 'undefined') window.Weather = Weather;
 if (typeof module !== 'undefined' && module.exports) module.exports = Weather;
