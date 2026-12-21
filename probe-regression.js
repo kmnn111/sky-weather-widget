@@ -197,6 +197,33 @@ app.whenReady().then(async () => {
     })`));
     check('trend-null-no-fake-zero', trend.d.length > 30 && !/NaN/.test(trend.d) && trend.zeros === 23 && trend.mm === 8, trend);
 
+    /* 2a. 首屏布局：旧版 hero-top 的 116px 右空边已归零，长天况/宽温度范围不拆行、右列不挤压左列 */
+    const heroLayout = JSON.parse(await js(`(() => {
+      const hero = document.querySelector('.ls-hero'), top = document.querySelector('.ls-hero .hero-top');
+      const cond = document.getElementById('condText'), range = document.getElementById('tempRange');
+      const src = document.getElementById('srcLine'), block = document.querySelector('.now-block');
+      const oldCond = cond.textContent, oldRange = range.innerHTML, oldSrc = src.textContent;
+      cond.textContent = '局部多云';
+      range.innerHTML = '最高 -12° / 最低 -25°<span class="now-sun"> · 日落 16:58</span>';
+      src.textContent = '数据更新 12:50:28 · 来源 中国天气网 + itboy 聚合 + Open-Meteo';
+      const hr = hero.getBoundingClientRect(), tr = top.getBoundingClientRect();
+      const cr = cond.getBoundingClientRect(), rr = range.getBoundingClientRect();
+      const lh = el => parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.2;
+      const out = {
+        marginRight: getComputedStyle(top).marginRight,
+        topFill: +(tr.width / (hr.width - 4)).toFixed(3),
+        condLines: Math.round(cr.height / lh(cond)),
+        condWhiteSpace: getComputedStyle(cond).whiteSpace,
+        rangeLines: Math.round(rr.height / lh(range)),
+        nowW: Math.round(block.getBoundingClientRect().width),
+        srcW: Math.round(src.getBoundingClientRect().width)
+      };
+      cond.textContent = oldCond; range.innerHTML = oldRange; src.textContent = oldSrc;
+      return JSON.stringify(out);
+    })()`));
+    check('hero-layout-no-squeeze', heroLayout.marginRight === '0px' && heroLayout.topFill > 0.95 && heroLayout.condLines === 1 &&
+      heroLayout.condWhiteSpace === 'nowrap' && heroLayout.rangeLines === 1 && heroLayout.nowW >= 170 && heroLayout.srcW >= 230, heroLayout);
+
     /* 2b. 跨午夜滚动 + 睡眠唤醒补主题（模拟钩子，不改系统时钟） */
     const roll = JSON.parse(await js(`(() => {
       const d = new Date();

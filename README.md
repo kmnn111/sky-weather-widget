@@ -62,6 +62,12 @@
 - 🆕 发现新版本横幅提醒 →「立即更新」后台下载 →「立即重启」完成安装
 - ✅ sha512 校验，校验失败自动回退全量下载
 
+## 🎨 v1.1.4（待发布）· 首屏 Hero 布局修复
+
+- 修复 Living Sky 改版后 `.hero-top` 仍继承旧版避让右上按钮的 `margin-right: 116px`（及 ≤430px 的 100px 规则），导致首屏右侧空出一大块、左侧天气文案被压窄后「局部多云」拆成两行、温度范围折行的问题；现首屏中段占满整行，右列与左列底边对齐，时钟/日期/农历/来源不再挤压左栏。
+- 天况词（如「局部多云」「雷阵雨伴冰雹」）锁定不拆行；右列允许安全收缩并在来源过长时省略，来源行最大宽度由 195px 调整为 250px，首屏高度由 ~392px 收紧到 ~350px。
+- 新增 `probe-regression.js` 布局回归断言 `hero-layout-no-squeeze`（验证 `hero-top` 占满整行、长天况/宽温度范围单行、左栏不被压缩、来源行≥230px）。
+
 ## 🛡 v1.1.3（待发布，未推送 OTA）· 全面代码审计与稳定性加固
 
 > 本版目标版本 **1.1.3**，仅完成源码修复、测试与本地打包验证；**未经确认不创建 Release、不推送 OTA**。完整审计清单、修改文件、测试结果与剩余风险见发布说明/审计报告。
@@ -77,7 +83,7 @@
 - ⏱ **生命周期与轮询优化**：壁纸层 z 序轮询 100ms→200ms 且隐藏到托盘/最小化/非吸顶即停、显示/展开恢复、退出清表；地球 2s/30s/120s 定时器隐藏即清、显示重建、`dispose` 断开 observer；雷达模块隐藏/关闭即停帧定时；FX 支持 `dispose`；主进程 `before-quit` 统一清理更新/看门狗/轮询定时器。
 - 🎞 **动效三档（装饰/功能分离）**：恢复「跟随系统」选项并默认仍为「开启」；`system` 档在系统开启「减少动态效果」时只加 `motion-reduced`——停光晕/飞鸟/流光/云层/粒子/图标/卡面扫光/雷达扫掠等装饰动画，**保留雷达回波帧轮播、地球、进度条、开关与面板过渡等功能动画**；`off` 档才全静止。
 - 🎨 **UI 细节**：首屏「日落/日出」整段不拆行；风力卡副标题去掉重复等级、缺值显示 `--`；夜色关键文本对比度与滚动关模糊纳入离线探针断言。
-- 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（31 条）、`probe-regression.js`（22 条离线真实渲染回归，含跨午夜/睡眠唤醒）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
+- 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（31 条）、`probe-regression.js`（23 条离线真实渲染回归，含首屏布局/跨午夜/睡眠唤醒）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
 - ⚡ **Electron 升级（独立提交）**：升级至 `electron ^45.1.0`（npm 解析为 45.8.2），适配 `console-message` 单参数事件对象与 `sendInputEvent` 的 `leftButtonDown` 修饰符；完整回归与打包产物自检通过，详见下方章节。
 
 ### ⚡ Electron 升级（独立提交 · 兼容性评估与回归）
@@ -86,7 +92,7 @@
 - **已适配的破坏性变化**：
   - `webContents` 的 `console-message` 旧位置参数在 Electron 45 触发弃用警告并计划移除 → 主进程监听改为单参数事件对象 `(e) => e.level / e.message`（兼容字符串/数字等级）。
   - `webContents.sendInputEvent` 在 Electron 45 不再识别旧修饰符 `isLeftButtonDown` → 自检/探针按主版本选择 `leftButtonDown`（≥45）或旧别名（≤33），真实鼠标事件链不受影响。
-- **回归结果**：升级后统一测试入口 `node scripts/run-tests.js all` 全量通过（单元 31、probe-cn 28、probe-geo 21、probe-net 7、probe-ext 33、probe-regression 22、`--shot` 30、`--shot-globe` 10、`--shot-dock` 15、`--shot-update` 2、`--shot-security` 7）；Electron 45 打包产物 `win-unpacked` 实跑 `--shot-security` 7/7 通过。
+- **回归结果**：升级后统一测试入口 `node scripts/run-tests.js all` 全量通过（单元 31、probe-cn 28、probe-geo 21、probe-net 7、probe-ext 33、probe-regression 23、`--shot` 30、`--shot-globe` 10、`--shot-dock` 15、`--shot-update` 2、`--shot-security` 7）；Electron 45 打包产物 `win-unpacked` 实跑 `--shot-security` 7/7 通过。
 - **已知变化/风险**：安装包体积因新 Electron 增至约 121MB（旧版约 87MB）；npm 12 默认拦截部分生命周期脚本，首次安装后若缺少 `node_modules/electron/dist` 需执行 `node node_modules/electron/install.js`；开发环境 Node 需 ≥22.12（Electron 45 的 `engines` 要求）；本机无代码签名证书，已签名 OTA 安装链路未做实机签名验证（仅验证未签名本地构建与发布者校验逻辑）。
 
 ## 🆕 v1.1.2 · Bug 修复 + GPU 合成层流畅度升级 + 全界面细节精修

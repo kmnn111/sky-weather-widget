@@ -356,6 +356,9 @@ body.night .icon-btn:hover {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
+  /* 天光结构把窗口按钮移到了上方 hero-nav；旧版为避让右上角按钮留的 116px 右空边
+     （以及 ≤430px 的 100px 窄屏规则）必须归零，否则首屏右列被压窄、左侧天气文案被迫多行。 */
+  margin-right: 0 !important;
   padding: 16px 6px 10px;
   gap: 12px;
 }
@@ -366,6 +369,7 @@ body.night .icon-btn:hover {
   text-align: left;
   padding: 0;
   margin: 0;
+  flex: 0 0 auto;
 }
 .ls-hero .now-temp {
   font-size: 108px;
@@ -399,6 +403,7 @@ body.night .icon-btn:hover {
   letter-spacing: 0.6px;
   color: var(--ink);
   margin: 0;
+  white-space: nowrap; /* 天况词（局部多云/雷阵雨伴冰雹）整词不拆行 */
 }
 .ls-hero .now-range {
   font-size: 12.5px;
@@ -412,6 +417,7 @@ body.night .icon-btn:hover {
   align-items: flex-end;
   text-align: right;
   padding-bottom: 4px;
+  min-width: 0; /* 极长来源文案在右列内省略，不反向挤压左列天气词 */
 }
 .ls-hero .clock {
   font-size: 34px;
@@ -441,7 +447,7 @@ body.night .icon-btn:hover {
   font-size: 10px;
   color: var(--ink-faint);
   margin-top: 4px;
-  max-width: 195px;
+  max-width: 250px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
