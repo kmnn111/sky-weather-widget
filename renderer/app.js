@@ -534,7 +534,12 @@
   }
 
   // 只读自检钩子（--shot 探针用，不暴露写能力）
-  window.__selftest = { briefText, trayDataURL, computeGlow: () => computeGlow(state.data && state.data.weather, new Date()), motionClasses };
+  window.__selftest = {
+    briefText, trayDataURL, computeGlow: () => computeGlow(state.data && state.data.weather, new Date()), motionClasses,
+    // 测试钩子：模拟跨午夜日期滚动 / 睡眠唤醒（只读返回值用于断言，不改变系统时钟）
+    simulateDateRollover: () => { state.lastDate = '1970-1-1'; tickClock(); return state.lastDate; },
+    simulateWake: (gapMs) => { lastTickAt = Date.now() - (Number(gapMs) || 120000); tickClock(); return true; }
+  };
 
   function renderDaily() {
     const w = state.data.weather;

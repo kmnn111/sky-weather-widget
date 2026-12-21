@@ -197,6 +197,21 @@ app.whenReady().then(async () => {
     })`));
     check('trend-null-no-fake-zero', trend.d.length > 30 && !/NaN/.test(trend.d) && trend.zeros === 23 && trend.mm === 8, trend);
 
+    /* 2b. 跨午夜滚动 + 睡眠唤醒补主题（模拟钩子，不改系统时钟） */
+    const roll = JSON.parse(await js(`(() => {
+      const d = new Date();
+      const expect = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); // state.lastDate 用 0 基月份
+      const afterLast = __selftest.simulateDateRollover();
+      let calls = 0;
+      const orig = FX.setMode;
+      FX.setMode = function () { calls++; return orig.apply(this, arguments); };
+      __selftest.simulateWake(120000);
+      FX.setMode = orig;
+      return JSON.stringify({ afterLast, expect, wakeCalls: calls });
+    })()`));
+    await wait(700);
+    check('midnight-wake-rollover', roll.afterLast === roll.expect && roll.wakeCalls >= 1, roll);
+
     /* 3. 动效三档 + 系统减少动效只关装饰、保留雷达帧 */
     const mc = JSON.parse(await js(`JSON.stringify({
       sys: matchMedia('(prefers-reduced-motion: reduce)').matches,
