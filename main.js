@@ -26,7 +26,6 @@ const { createKeyedInflight } = require('./lib/inflight.js');
 const { createLastGood } = require('./lib/last-good.js');
 const { dockTarget, computeDockRestore } = require('./lib/dock-geom.js');
 const { archiveRanges } = require('./lib/time-utils.js');
-const { parsePublisherNames, installSignatureEnforcement } = require('./lib/ota-guard.js');
 
 /* ---------------- 设置持久化 ---------------- */
 let win = null;
@@ -2165,20 +2164,8 @@ function setupAutoUpdate() {
       otaLog('error', msg);
       sendUpdateState({ type: 'error', message: msg });
     });
-    // 打包态强制发布者签名校验：app-update.yml 缺 publisherName 或签名不匹配时拒绝安装更新。
-    // 开发态 / SHOT 自检态不拦截（假 OTA 源用于链路测试，不会真正安装）。
-    const updateYml = path.join(process.resourcesPath || __dirname, 'app-update.yml');
-    if (app.isPackaged && !SHOT_MODE) {
-      installSignatureEnforcement({
-        autoUpdater,
-        isPackaged: app.isPackaged,
-        isTestMode: SHOT_MODE,
-        readPublisherNames: () => {
-          try { return parsePublisherNames(fs.readFileSync(updateYml, 'utf8')); } catch (e) { return []; }
-        },
-        log: otaLog
-      });
-    }
+    // 按项目要求：不做代码签名，也不注入 publisherName / 不强制 Authenticode 验签；
+    // OTA 仍由 electron-updater 校验 latest.yml 的 SHA-512 与大小。
     otaLog('autoUpdater ready');
   } catch (e) { otaLog('autoUpdater init failed', String(e)); }
 }
