@@ -1,283 +1,379 @@
-# 🌦 云上晴雨天气台
+<div align="center">
 
-**宫崎骏风格 Windows 桌面天气插件 · 实时天气 + 昼夜地球 + 万年历 + 吸顶小窗 + OTA 在线更新**
+<img src="docs/images/logo.png" alt="云上晴雨 Logo" width="112" height="112" />
 
-一个透明无边框的桌面天气小部件（Electron）。抬头看天、低头看雨——实时天气、分钟级降水、昼夜地球与万年历都在一块「玻璃」上；拖到屏幕顶端收起成温度小窗常驻桌面，日落后整块界面自动换上星空夜色。
+# 云上晴雨 · SkyWeather
 
-![预览](preview.png)
+**抬头看天、低头看雨 —— 常驻 Windows 桌面的 Living Sky 天光玻璃天气台**  
+*A Living-Sky Glass Weather Widget for Windows: Real-time Weather, Minute Precipitation, Day/Night Globe & Perpetual Calendar*
 
-## ✨ 功能一览
+<p>
+  <a href="https://github.com/kmnn111/sky-weather-widget/releases/latest">
+    <img src="https://img.shields.io/github/v/release/kmnn111/sky-weather-widget?style=flat-square&logo=github&color=4F46E5&label=Release" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 45" />
+  <img src="https://img.shields.io/badge/UI-Living%20Sky%20Glass-F59E0B?style=flat-square" alt="Living Sky Glass" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/kmnn111/sky-weather-widget?style=flat-square&color=2563EB" alt="MIT License" />
+  </a>
+  <a href="https://github.com/kmnn111/sky-weather-widget/stargazers">
+    <img src="https://img.shields.io/github/stars/kmnn111/sky-weather-widget?style=flat-square&color=F59E0B" alt="GitHub Stars" />
+  </a>
+</p>
 
-### 🌤 天气与预报
+<p>
+  <strong>🌐 语言 / Language：</strong>
+  <strong>简体中文</strong> &nbsp;|&nbsp;
+  <a href="README_EN.md">English</a>
+</p>
 
-- 🌡 **实时天气**：温度、体感、湿度、风力、气压、能见度，空气质量（PM2.5 / AQI）
-- 🕐 **预报**：未来 24 小时逐时 + 7 日预报，穿衣 / 出行 / 紫外线等生活指数
-- 🌧 **分钟级降水**：未来 2 小时逐 15 分钟降水柱状图，每槽降雨量数值直给（`0.3mm` / `0mm`），无雨槽位长俏皮小草芽 + 智能摘要（「约 X 分钟后开始下雨 / 雨约 X 分钟后停」）
-- 📣 **天气提示条**：雷雨 / 降雨 / 降雪点名到具体哪一天；高降水概率自动与该日降水量、天气码交叉校验，按证据强弱措辞，不误报不吓人
-- 🚨 **官方预警**：气象局官方预警信号置顶显示（蓝 / 黄 / 橙 / 红分级着色），与自算提示互补不遗漏
-- 📈 **温度趋势**：24 小时温度曲线叠加降水概率，横轴带时间刻度与参考线，和逐时卡片逐点对得上；0 概率时刻标「0%」小字一眼可读
-- 🌅 **朝晚霞概率**：下一次日出 / 日落的云况评估，绝佳 / 不错 / 一般 / 难见 四档
-- 📍 **精准定位**：定位与搜索精确到区县 / 街道，支持多地点切换
+<p>
+  <a href="#-为什么做-skyweather">🎯 为什么做</a> &nbsp;·&nbsp;
+  <a href="#-核心特性">✨ 核心特性</a> &nbsp;·&nbsp;
+  <a href="#-界面预览">📸 界面预览</a> &nbsp;·&nbsp;
+  <a href="#-快速开始">🚀 快速开始</a> &nbsp;·&nbsp;
+  <a href="#-数据来源与降级">🧩 数据来源</a> &nbsp;·&nbsp;
+  <a href="#-ota-更新">🔄 OTA 更新</a> &nbsp;·&nbsp;
+  <a href="#-常见问题">❓ 常见问题</a>
+</p>
+
+<br />
+
+<img src="docs/images/main-window.png" alt="云上晴雨主界面 · Living Sky 天光玻璃" width="460" />
+
+</div>
+
+---
+
+## 🎯 为什么做 SkyWeather？
+
+系统自带天气小组件信息零碎、样式陈旧；手机天气 App 又需要你主动点开。**云上晴雨** 把实时天气、分钟级降水、昼夜地球、万年历和桌面吸顶小窗收进一块会呼吸的 **天光玻璃** 里，安静地待在桌面一角，抬眼就能读。
+
+- **不是又一块死板的桌面板**：Living Sky 天光画布会随真实日出日落、当地时刻与天气状态流动——太阳暖光、月夜星点、云层飞鸟、远山薄雾，以及雨、雪、雾、雷的真实粒子氛围。
+- **不用登录、不用 API Key**：国内源优先、海外源补位，国内源失败自动降级 Open-Meteo；地名搜索、IP 定位、降水雷达均开箱即用。
+- **有信息密度的壁纸级组件**：主窗集成逐时预报（含 24h 趋势曲线）、七日预报、空气质量、生活指南、昼夜地球、万年历、16 张扩展卡与自定义提醒；拖到屏幕顶端还能收起为温度胶囊小窗。
+
+| 对比维度 | 系统天气小组件 | 手机天气 App | **云上晴雨 SkyWeather** |
+| :--- | :---: | :---: | :---: |
+| **视觉与桌面融合** | 基础卡片，风格固定 | 好看但需要主动打开 | ✅ **Living Sky 天光玻璃 + 透明无边框常驻桌面** |
+| **分钟级降水 / 雷达** | 多数缺失 | 有 | ✅ **15 分钟 × 8 槽降水 + RainViewer 卫星雷达时间轴** |
+| **昼夜地球 / 万年历** | 无 | 部分有 | ✅ **真实晨昏线地球 + 农历宜忌 / 节假日 / 吉日** |
+| **桌面吸顶小窗** | 无 | 无 | ✅ **拖到屏幕顶端收起为温度胶囊，桌面部件语义** |
+| **多源容错** | 单一源 | 单一源 | ✅ **国内源优先 + Open-Meteo 降级 + 分段来源如实标注** |
+| **免登录 / 免密钥** | 需系统账号 | 需账号 | ✅ **不收集账号、本地配置，公开数据源直连** |
+
+---
+
+## ✨ 核心特性
+
+### 🌤 Living Sky 首屏与实时天气
+- **天光玻璃设计**：透明无边框窗口 + 圆角裁切，白天透出桌面壁纸，日落后自动切换深靛星空夜色；太阳光晕、月相、飞鸟、飘云与远山随首屏自然滚动淡出。
+- **实时实况**：温度 / 体感 / 湿度 / 风向风力 / 气压 / 能见度 / 空气质量（AQI + 6 项污染物），支持 °C / °F、蒲福风级 / km/h / m/s 同步切换。
+- **首屏信息层级**：大号温度 + 天况 + 高低温 / 日落日出；右侧时钟、日期、农历与来源行；数据长文案不拆词、不挤压。
+- **天气氛围粒子**：按天气码驱动晴空光尘、雨丝、雪花、雾团、雷暴闪光与夜间星空；支持「开启 / 跟随系统 / 关闭」三档动效策略。
+
+### 🌧 分钟级降水 · 逐时 / 七日预报 · 趋势曲线
+- **未来 2 小时降水**：8 个 15 分钟槽位柱状图，每槽直接标注 `0.0mm / 0mm`；智能摘要（「约 X 分钟后开始下雨 / 雨约 X 分钟后停」），无雨槽位长俏皮草芽。
+- **24 小时温度与降水概率趋势**：平滑温度曲线 + 概率底柱 + 0% 数值直给 + 整点参考线 + 时间刻度，缺测数据不伪造 0°C / 0%。
+- **逐时预报**：未来 24 小时横滑卡片，支持按住拖拽平移与惯性滑行；`is_day` 与天气码逐时联动图标。
+- **七日预报**：高低温区间条 + 当前温度标记 + 天气描述（上午/下午转变聚合）+ 法定节假日「休 / 班」角标。
 
 ### 🌍 昼夜地球
+- **真实地理投影**：内嵌手绘精度大陆轮廓与地形裁剪算法，太阳赤纬 / 时角实时计算晨昏线与夜半球分布。
+- **交互操作**：鼠标拖拽 360° 旋转球体、双击复位视角、拖动底部时间进度条拨动模拟时刻。
+- **真实 / 演示自转**：45 秒一圈的演示自转与 1× 恒星时真实自转一键切换；切回真实自转即全状态复位。
+- **跨时区墙钟对齐**：查看境外城市时，日出日落、当前时刻、昼长、倒计时与进度条均按目标城市当地墙钟时间计算，物理晨昏线仍按真实 UTC 计算；极昼极夜自动清空旧值，不残留上一城市数据。
 
-- 🛰 3D 自转球体，真实晨昏线与昼夜分布，日出 / 日落 / 月出 / 月落四宫格（淡彩氛围底色）
-- 🖱 鼠标拖拽 360° 旋转球体，昼夜覆盖随视角实时调整，双击复位
-- ⏱ 时间进度条可拖动，拨动即模拟一天中的任意时刻
-- 🔄 「演示自转」（45 秒 / 圈）与「真实自转」一键切换，切回真实自转即全复位
+### 🧩 16 张扩展四联卡
+按「实时增强 / 生活指数 / 日月气候 / 玩法效率」四组排列，支持设置页拖拽整组排序与单卡独立开关：
+
+| 四联组 | 卡片 |
+| :--- | :--- |
+| ☀️ **实时增强** | 紫外线防护、花粉过敏、风力风向罗盘、能见度雾况 |
+| 👔 **生活指数** | 穿衣指数、洗车指数、晾晒指数、感冒指数 |
+| 🌗 **日月气候** | 月相与日出日落、历史今天对比（近 10 年）、周月降水统计（近 30 天）、气压趋势（24h + 3h 变化） |
+| 🎮 **玩法效率** | 多城市关注、降水雷达图（RainViewer + 高德卫星底图 + 时间轴拖动/播放）、自定义天气提醒、天气卡片分享（保存 PNG / 复制到剪贴板） |
+
+- **点击看详情**：带 ↗ 角标的数据卡点击直达 Windy / timeanddate / RainViewer 对应图层，跟随当前城市坐标，白名单域名保护。
+- **分段来源悬浮卡**：鼠标悬停（或键盘聚焦）首屏「数据更新 … · 来源 …」行，天光玻璃浮卡实时展示 **实况 / 7天预报 / 空气质量 / 逐时预报 / 分钟级降水 / 官方预警** 六段来源；**悬停即显、鼠标移开立即收起**，夜色自动切换深靛玻璃。
 
 ### 📅 万年历
-
-- 📆 农历、宜忌、吉日
-- 🏮 法定节假日「休 / 班」标注（跟随国务院安排）
-
-### 🧩 扩展模块（四联卡）
-
-四组 16 张小卡，每卡独立开关、整组参与排序；卡面带动态光效（光线扫过 / 微粒漂浮 / 水波涟漪 / 星辉月晕 / 雨丝下落 / 雷达扫掠等），可在设置里一键整体开关：
-
-- ☀️ **实时增强**：紫外线防护（WHO 五级 + 防护建议）· 花粉过敏（桦树 / 草 / 豚草三线浓度）· 风力风向罗盘（蒲福风级 + 阵风）· 能见度雾况（五级雾况）
-- 👔 **生活指数**：穿衣指数（体感温度六档）· 洗车指数（未来 24h 降水概率）· 晾晒指数（湿度 + 云量）· 感冒指数（昼夜温差风险）
-- 🌗 **日月气候**：月相与日出日落（月龄推算 + 农历 + 日照进度条）· 历史今天对比（近 10 年同日均温）· 周月降水统计 · 气压趋势（24h 曲线 + 3h 变化）
-- 🎮 **玩法效率**：多城市关注（收藏城市实况一览、一键切换）· 降水雷达图（卫星底图 + RainViewer 回波 + vivo 式底部时间轴拖动 / 播放暂停 + 雨情文案 + 真扫掠动效 + 外推）· 自定义天气提醒（降雨 / 高低温 / 紫外线 / 大风规则，系统通知）· 天气卡片分享（一键保存 PNG，或复制到剪贴板直接粘贴到聊天窗口）
-- 🔗 **点击看详情**：带 ↗ 角标的数据卡（紫外线 / 风力 / 能见度 / 穿衣 / 洗车 / 晾晒 / 感冒 / 降水统计 / 气压 / 月相 / 雷达）点击即跳网页看实况详情——UV、风、能见度、温度、降水、气压直达 Windy 对应图层，月相到 timeanddate，雷达到 RainViewer；跟随当前城市定位，白名单域名保护
+- 农历、干支生肖、节气、传统节日、星座、值神 / 建除 / 冲煞 / 吉神凶煞 / 物候；
+- 每日宜忌与 7 类「本月吉日」检索；十二时辰吉凶；
+- 中国法定节假日「休 / 班」标注（随 `lunar-javascript` 节假日数据更新）。
 
 ### 🪟 桌面体验
+- **顶部吸附小窗**：拖到屏幕顶端自动收起为 248×64 温度胶囊（天气图标 + 时间 / 日期 / 农历 + 温度），悬停展开完整插件；支持多显示器、负坐标、不同 DPI 与显示器拔除后的位置恢复。
+- **桌面部件语义**：置顶关闭时，吸顶小窗平时贴在所有程序窗口之后、不遮挡工作；Win+D /「显示桌面」时随壁纸层一起浮出、始终可见；置顶开启时浮于最上层。
+- **托盘**：托盘图标实时显示温度（昼夜配色），悬停显示「温度 · 天气 · 城市 · 更新时间」，右键可立即刷新 / 切换城市 / 窗口置顶 / 退出。
+- **提醒与播报**：气象局官方预警新增/升级、晴转雨雪雷、温差 ≥5°C 主动通知（签名去重 + 每日限额）；自定义提醒规则（降雨 / 高温 / 低温 / 紫外线 / 大风）；每天 8:00 / 20:00 天气早晚报（均可关闭）。
+- **键盘操作**：`Esc` 关设置、`F5` 刷新、`Ctrl+,` 开设置、`Alt+←/→` 切换城市；可交互控件均有清晰焦点环。
+- **丝滑滚动**：隐藏原生滚动条，滚轮一格约 66px 平滑跟进；支持按住拖拽惯性滚屏；滚动期间自动关闭毛玻璃模糊，停下恢复。
+- **数据与稳定性**：原子写盘 + `.bak` 损坏恢复；多源全部失败时按地点复用上一份好数据并标记过期；渲染模块逐块异常隔离；IPC 主窗身份校验与频率限制；定时器 / rAF / Canvas / 网络请求按隐藏、减小窗、退出生命周期收口。
 
-- 📌 **顶部吸附**：拖到屏幕顶端自动收起为温度小窗，悬停展开；小窗位置跟随大窗平移，重启按记忆还原；小窗是「桌面部件」——平时待在所有程序窗口后面不遮挡任何程序，Win+D / 任务栏「显示桌面」时随壁纸浮出、始终不消失
-- 🌙 **夜色星空主题**：按当地日出日落自动切换深色星空配色，日出自动恢复
-- 🌡 **托盘温度**：系统托盘实时显示当前温度，昼夜配色自动切换
-- 📣 **天气早晚报**：每天 8:00 / 20:00 系统通知播报天气与带伞提醒（可关闭）
-- 🚨 **预警主动推送**：气象局官方预警只在「新增 / 升级」时推系统通知；晴转雨雪雷、相邻刷新温差 ≥5°C 也会提醒，按签名去重 + 每日限额，绝不刷屏（可关闭）
-- 🧭 **托盘快捷信息**：悬停即见「温度 · 天气 · 城市 · 更新时间」，右键直接「立即刷新 / 切换城市 / 置顶 / 退出」
-- 🌡 **单位切换**：温度 °C / °F、风力等级 / km/h / m/s 随时切换，主窗、吸顶小窗、托盘、分享卡与全部扩展模块同步换算；提醒阈值仍按原单位存储，切单位不改变规则语义
-- ⌨️ **键盘操作**：`Esc` 关设置、`F5` 刷新、`Ctrl+,` 开设置、`Alt+←/→` 循环切城市；所有可点控件有清晰焦点环
-- ♻️ **刷新更聪明**：断网重连立即补刷、睡眠唤醒按数据年龄补刷、失败指数退避、数据超 2 个刷新周期显示「已过期 · 正在重试」
-- ⚡ 开机自启、窗口置顶、数据本地记忆
-- 🧩 **模块开关与排序**：昼夜地球 / 逐时预报 / 七日预报 / 空气质量 / 生活指南 / 万年历 均可独立开关，另有 16 张扩展四联卡（整组排序、组内单控）；按住 ≡ 手柄拖动即可排序，界面随你排
-- 🖱 **沉浸式滚动**：界面不显示侧边滑块，滚轮一格约 3 行平滑跟进（触控板高精度跟手），或按住上下拖拽顺滑滚屏，松手带惯性手感
+---
 
-### 🔄 OTA 在线更新
+## 📸 界面预览
 
-- 📡 启动 30 秒后首检，之后每 4 小时后台检查
-- 🆕 发现新版本横幅提醒 →「立即更新」后台下载 →「立即重启」完成安装
-- ✅ sha512 校验，校验失败自动回退全量下载
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Living Sky 主界面 · 首屏天光与实况</strong><br /><br />
+      <img src="docs/images/main-window.png" alt="云上晴雨主界面" />
+    </td>
+    <td width="50%" align="center">
+      <strong>夜色星空主题 · 日落后自动切换</strong><br /><br />
+      <img src="docs/images/night-mode.png" alt="夜色星空主题" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>昼夜地球 · 逐时趋势 · 七日预报</strong><br /><br />
+      <img src="docs/images/hourly-daily.png" alt="逐时趋势与七日预报" />
+    </td>
+    <td width="50%" align="center">
+      <strong>扩展四联卡 · 雷达 / 多城市 / 提醒 / 分享</strong><br /><br />
+      <img src="docs/images/extension-cards.png" alt="扩展四联卡" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>天光玻璃设置面板 · 地点 / 单位 / 窗口 / 动效 / 模块排序</strong><br /><br />
+      <img src="docs/images/settings.png" alt="设置面板" />
+    </td>
+    <td width="50%" align="center">
+      <strong>顶部吸附温度小窗 · 悬停展开完整插件</strong><br /><br />
+      <img src="docs/images/dock-pill.png" alt="吸顶温度小窗" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>数据来源悬浮卡（日间）· 悬停即显、移开即收</strong><br /><br />
+      <img src="docs/images/data-source-day.png" alt="数据来源悬浮卡日间" />
+    </td>
+    <td width="50%" align="center">
+      <strong>数据来源悬浮卡（夜色）· 深夜靛玻璃自动适配</strong><br /><br />
+      <img src="docs/images/data-source-night.png" alt="数据来源悬浮卡夜色" />
+    </td>
+  </tr>
+</table>
 
-## 🎨 v1.1.4（待发布）· 首屏 Hero 布局修复
-
-- 修复 Living Sky 改版后 `.hero-top` 仍继承旧版避让右上按钮的 `margin-right: 116px`（及 ≤430px 的 100px 规则），导致首屏右侧空出一大块、左侧天气文案被压窄后「局部多云」拆成两行、温度范围折行的问题；现首屏中段占满整行，右列与左列底边对齐，时钟/日期/农历/来源不再挤压左栏。
-- 天况词（如「局部多云」「雷阵雨伴冰雹」）锁定不拆行；右列允许安全收缩并在来源过长时省略，来源行最大宽度由 195px 调整为 250px，首屏高度由 ~392px 收紧到 ~350px。
-- 新增 `probe-regression.js` 布局回归断言 `hero-layout-no-squeeze`（验证 `hero-top` 占满整行、长天况/宽温度范围单行、左栏不被压缩、来源行≥230px）。
-- 📡 **数据来源玻璃悬浮卡**：鼠标悬停 / 键盘聚焦「数据更新 … · 来源 …」行，在天光玻璃浮层中实时显示六段数据来源（实况 / 7天预报 / 空气质量 / 逐时预报 / 分钟级降水 / 官方预警），按来源拆成胶囊并带分段色点；**悬停即显、鼠标移出立即收起（无需点击）**，键盘失焦 / Esc / 滚动也会收起；夜色自动切换深靛配色，不新增窗口、不占布局；回归断言 `source-popover` 覆盖显示、圆角窗内定位、悬停移出与失焦关闭路径。
-- 🔓 **无签名发布**：按项目要求不做 Windows 代码签名：移除运行时 `publisherName` 强制验签、构建脚本签名闸门与证书参数，`build-release` 显式剥离/清除任何签名配置；`app-update.yml` 不再含 `publisherName`，OTA 仅保留 `latest.yml` 的 SHA-512 / 大小一致性校验。
-
-## 🛡 v1.1.3（待发布，未推送 OTA）· 全面代码审计与稳定性加固
-
-> 本版目标版本 **1.1.3**，仅完成源码修复、测试与本地打包验证；**未经确认不创建 Release、不推送 OTA**。完整审计清单、修改文件、测试结果与剩余风险见发布说明/审计报告。
-
-- 🔐 **IPC 信任边界与限流**：所有 `ipcMain` 入口校验 `sender === 主窗 webContents` 且 `senderFrame === 主 frame`、URL 为本地 `file://.../renderer/index.html`；坐标限定 ±90/±180 且必须是有限数值，`geo:reverse` 等补齐空对象/类型校验；城市码限数字 5–12 位，PNG dataURL 限 `data:image/png;base64` 且 ≤12MB；每类 IPC 加固定窗口限频；`settings:update` 清理非有限 alerts 阈值、clamp lead、拒绝 `autoLocate` 非布尔值；渲染窗显式 `sandbox: true`、拒绝全部浏览器权限请求、CSP 增补 `connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`。
-- 🧹 **preload 监听解绑**：`onUpdateState / onDockState / onTrayAction` 统一返回幂等解绑函数；`pagehide` 时释放所有订阅、UI 定时器与模块 rAF/定时器。
-- 🌦 **按地点 key 的并发合并**：`weatherInflight` 改为 `Map<key, Promise>`，同 key 复用、`A→B→A` 第二个 A 命中第一个 A，settle 只清自己；`lastGoodWeather` 同改按地点分桶，A 城失败不再拿 B 城旧数据顶包。
-- 🖥 **多显示器吸顶记忆**：新增 `dockDisplayId + dockRelX`（相对位置）持久化，兼容旧 `dockX`（含负坐标）；DPI/分辨率变化按比例还原，显示器拔除落到最近屏并夹紧；撤销/最小化/显示桌面链路回归通过。
-- 🔗 **外链失败如实返回**：`ext:open` 改为等待 `shell.openExternal` 完成，成功才返回 `true`，拒绝/异常返回 `false`。
-- 📦 **OTA 一致性（无签名模式）**：`effectiveUpdateUrl` 只接受 HTTPS（本地调试 localhost http）；新增 `npm run build:release` 产出 ASCII 命名 `dist-gh/SkyWeather-Setup-x.y.z.exe(.blockmap) + latest.yml`，自动校验版本/文件名/path/sha512/size 一致；按作者要求不做代码签名（v1.1.4 起已移除运行时签名校验与 `publisherName`）。
-- 🌡 **真实 0 与缺值分离**：`Weather.isNum / numOrNull` 统一识别 `null/undefined/''/NaN/boolean`；`SkyUnits.temp(0)==='0°'`、缺值 `'--'`；修复能见度 `0m` 被 `|| 10000` 当 10km、AQI 全缺报「优」、NaN 天气码显示雷雨、风速 0 显示 0 级、趋势图缺测被画成 0°C、气压/历史/洗车/晾晒/感冒/穿衣等缺测误判。
-- 🌍 **跨时区 / 极昼极夜 / 跨午夜 / 唤醒**：地球面板改用目标城市墙钟帧（`utc_offset_seconds`）：日出日落、当前时刻、昼长、倒计时与进度条均按目标城市当地时间，物理晨昏线仍用真实 UTC；修复日出前误显示「距日落」；极昼极夜/换城清空旧昼长与旧进度；归档查询改本地日历日加减（修复 UTC 日期偏一天、2/29 非法 end_date）；跨午夜滚今天/月历/相对日期并补刷新；睡眠唤醒补主题/早晚报/过期数据。
-- ⏱ **生命周期与轮询优化**：壁纸层 z 序轮询 100ms→200ms 且隐藏到托盘/最小化/非吸顶即停、显示/展开恢复、退出清表；地球 2s/30s/120s 定时器隐藏即清、显示重建、`dispose` 断开 observer；雷达模块隐藏/关闭即停帧定时；FX 支持 `dispose`；主进程 `before-quit` 统一清理更新/看门狗/轮询定时器。
-- 🎞 **动效三档（装饰/功能分离）**：恢复「跟随系统」选项并默认仍为「开启」；`system` 档在系统开启「减少动态效果」时只加 `motion-reduced`——停光晕/飞鸟/流光/云层/粒子/图标/卡面扫光/雷达扫掠等装饰动画，**保留雷达回波帧轮播、地球、进度条、开关与面板过渡等功能动画**；`off` 档才全静止。
-- 🎨 **UI 细节**：首屏「日落/日出」整段不拆行；风力卡副标题去掉重复等级、缺值显示 `--`；夜色关键文本对比度与滚动关模糊纳入离线探针断言。
-- 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（30 条）、`probe-regression.js`（24 条离线真实渲染回归，含首屏布局/来源悬浮卡/跨午夜/睡眠唤醒）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
-- ⚡ **Electron 升级（独立提交）**：升级至 `electron ^45.1.0`（npm 解析为 45.8.2），适配 `console-message` 单参数事件对象与 `sendInputEvent` 的 `leftButtonDown` 修饰符；完整回归与打包产物自检通过，详见下方章节。
-
-### ⚡ Electron 升级（独立提交 · 兼容性评估与回归）
-
-- **升级路径**：`electron 33.4.11 → 45.8.2`（`package.json` 声明 `^45.1.0`，`package-lock.json` 已由 npm 实际解析更新）；`electron-builder 25.1.8`、`electron-updater 6.8.11`、`koffi 3.3.6`（N-API + `@koromix/koffi-win32-x64` 预编译可选包）、`lunar-javascript` 均正常加载。
-- **已适配的破坏性变化**：
-  - `webContents` 的 `console-message` 旧位置参数在 Electron 45 触发弃用警告并计划移除 → 主进程监听改为单参数事件对象 `(e) => e.level / e.message`（兼容字符串/数字等级）。
-  - `webContents.sendInputEvent` 在 Electron 45 不再识别旧修饰符 `isLeftButtonDown` → 自检/探针按主版本选择 `leftButtonDown`（≥45）或旧别名（≤33），真实鼠标事件链不受影响。
-- **回归结果**：升级后统一测试入口 `node scripts/run-tests.js all` 全量通过（单元 30、probe-cn 28、probe-geo 21、probe-net 7、probe-ext 33、probe-regression 24、`--shot` 30、`--shot-globe` 10、`--shot-dock` 15、`--shot-update` 2、`--shot-security` 7）；Electron 45 打包产物 `win-unpacked` 实跑 `--shot-security` 7/7 通过。
-- **已知变化/风险**：安装包体积因新 Electron 增至约 121MB（旧版约 87MB）；npm 12 默认拦截部分生命周期脚本，首次安装后若缺少 `node_modules/electron/dist` 需执行 `node node_modules/electron/install.js`；开发环境 Node 需 ≥22.12（Electron 45 的 `engines` 要求）；按项目要求采用无签名发布，OTA 完整性依赖 `latest.yml` 的 SHA-512 校验。
-
-## 🆕 v1.1.2 · Bug 修复 + GPU 合成层流畅度升级 + 全界面细节精修
-
-> **已发布（2026-12-14）**：到 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 `SkyWeather-Setup-1.1.2.exe`；已安装旧版启动后将自动收到 OTA 更新提示。实机自检 `--shot` **30 PASS / 0 FAIL**。
-
-- 🐛 **修掉的真实 Bug**：
-  - **风力等级恒为 0 级**：补齐 `window.Weather` 挂载与负风向角归一化，修复首屏、风力罗盘、阵风及大风提醒阈值在「风力等级」单位下永远显示 `0级` 的问题；
-  - **顶栏按钮防误拖**：`initDragMove()` 严格豁免 `.no-drag` 与表单按钮子控件，点击设置/刷新/关闭/切换地点不再误触发窗口拖拽；
-  - **跨时区城市时间对齐**：基于 `utc_offset_seconds` 换算目标城市当地墙钟时间，查看境外城市时昼夜切换、日月轨迹、逐时「现在」、分钟级降水与生活指数全部精准对齐；
-  - **自定义提醒重复文案**：恢复内置提醒规则的独立短标题（「降雨带伞提醒」「大风防风提醒」等），不再上下两行重复打印同一句阈值描述；
-  - **夜色太阳串场**：夜间强制熄灭 `#sun` 并收束日月仰角轨迹至首屏上方天空带，避免低角度落在大字温度或时钟正后方影响阅读。
-- ⚡ **GPU 合成层与滚屏丝滑度**：
-  - 太阳呼吸光晕改为 `#sun::after` 伪元素 `scale/opacity` 纯 GPU 合成层驱动，吸顶小窗流光条改为 `translate3d` 位移驱动，消除主线程每帧阴影/背景重绘；收起小窗时同步冻结飞鸟动画；
-  - 白天恢复柔和半透明天光画布让桌面壁纸自然透出，卡片毛玻璃优化至 `14px`，并补齐滚屏期全部浮层关模糊与匹配底色过渡，消除滚屏起停明暗跳变；大小窗收放增加缩放上移协同过渡。
-- 🎨 **UI 细节打磨**：
-  - 远山与飞鸟内嵌至首屏并加柔和底边羽化遮罩，随页面自然滚走，彻底消除滚屏半空硬边穿帮；
-  - 清理四联卡旧版背景伪影（降水统计蓝竖条、晾晒/气压色斑），统一提醒开关为琥珀金，防止「能见度雾况」标题挤压换行，单/双城市时在「多城市关注」补齐当前城市实况速览；
-  - 隐藏逐时预报与时辰吉凶底部粗灰原生横向滚动条，稀疏化 24h 趋势连续 `0%` 标注；修复夜间 AQI「优」徽章对比度；降水雷达署名移至左下角深色胶囊避开高德原生水印；昼夜地球时间轴滑块统一为白芯琥珀金环。
-
-## 📜 历史版本 · v1.1.1 · 「天光 · Living Sky」大窗结构与全模块彻底焕新
-
-> **已发布（2026-11-24）**：到 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 `SkyWeather-Setup-1.1.1.exe`；已安装旧版启动后将自动收到 OTA 更新提示。实机自检 `--shot` **30 PASS / 0 FAIL**。
-
-- 🌤 **开放式天光首屏**：去掉旧版封闭大框，天空、太阳呼吸光晕、远山剪影与飞鸟直接作为首屏画布；左上角毛玻璃地点胶囊 + 右上角 4 枚玻璃圆钮，左下角 108px 细体大温度，底部统一为 4 栏磨砂实况条 + 轻巧朝晚霞副条。
-- 🌧 **独立分钟级降水卡**：从旧首屏抽离为独立 22px 玻璃卡片，并**完整保留原版卫星底图 + RainViewer 降水雷达**。
-- 🌍 **宽幅昼夜地球 & 半圆弧 AQI**：昼夜地球升级为宽幅星空画布 + 底部 4 列淡彩日出/日落/月出/月落宫格；空气质量升级为半圆弧彩虹仪表盘 + 3×2 污染物轻格。
-- 🧩 **16 张扩展四联卡 & 设置面板**：彻底替换旧版杂色底图，统一为天光玻璃卡面 + 主题色图标块；设置面板升级为分组玻璃行 + iOS 风格琥珀开关。
-- 💊 **吸顶小窗 & 15 套天气图标**：32px 全圆胶囊 + 左侧「天窗圆」+ 底部动态流光条，配全套光感立体渐变矢量天气图标。
-
-## 📜 历史版本 · v1.0.28 · 稳定性与丝滑度改进
-
-> **已发布（2026-11-09）**：到 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 `SkyWeather-Setup-1.0.29.exe`（v1.0.29 同版热修已通过 OTA 自动推送给已装用户，无需手动重下）；已安装旧版启动后会自动检查更新。全套自检通过：
-> `probe-cn 28/28`、`probe-geo 21/21`、`probe-ext 33/33`、
-> `--shot 30 PASS / 0 FAIL`、`--shot-globe 10/10`、`--shot-dock 16 PASS / 0 FAIL`、
-> `probe-net 7 PASS / 0 FAIL`。
-> 其中 `--shot-dock` 的「显示桌面」手势正对照是 toggle，曾因上一步还原时机导致偶发假 FAIL；
-> 现统一为「保证对照窗可见 → 触发 → 只观察可见→最小化翻转」的最多 4 次去抖重试，
-> 连续三轮复跑均 `16 PASS / 0 FAIL`。仍不触发才判环境不支持该手势（真失败）。
-
-**本轮新增能力**
-
-- 🚨 **预警主动推送**：官方预警新增 / 升级、晴转雨雪雷、温差 ≥5°C 主动推系统通知，签名去重 + 每日限额
-- 🧭 **托盘快捷信息**：悬停见「温度 · 天气 · 城市 · 更新时间」，右键即可刷新 / 切城市 / 置顶 / 退出
-- 🌡 **单位切换**：°C / °F、风力等级 / km/h / m/s；主窗、吸顶小窗、托盘、分享卡与 16 张扩展卡同步换算
-- ⌨️ **键盘操作**：`Esc` 关设置、`F5` 刷新、`Ctrl+,` 开设置、`Alt+←/→` 循环切城市
-- 📋 **分享卡复制**：一键保存 PNG 或复制到剪贴板，直接粘贴到聊天窗口
-- ♻️ **刷新更聪明**：断网重连 / 睡眠唤醒立即补刷、失败指数退避、数据超龄显示「已过期 · 正在重试」
-
-**修掉的真实 BUG**
-
-- 🛡 网络：`got()` 的超时此前只覆盖到响应头，半开连接会让天气请求永久转圈 → 改为覆盖读响应体全程
-- 💾 设置：`settings.json` 改原子替换写盘 + `.bak` 备份；文件损坏先留 `.broken` 现场再恢复，不再被当成首次运行静默清空
-- 🌐 降级：Open-Meteo 天气整体失败时，国内源已取到的实况 / 7 天不再被一起丢掉（来源标注同步如实化）
-- 🧩 渲染隔离：任一模块渲染异常只留空那一块，不再让整屏后续 15 个模块、天空与托盘全部停摆
-- 🗂 竞态：搜索、切城、增删地点、历史气候、雷达帧全部加请求序号 / 地点键 / 串行化，杜绝旧回包覆盖新城市
-- 🌬 单位口径：蒲福风级整体偏大一级；风力卡把 km/h 数字标成 m/s、大风提醒拿 km/h 比 m/s 阈值 → 全部校正
-- 🔐 外链与更新源：拒绝 userinfo / 反斜杠 / 非 443 端口，校验通过只打开规范化 URL；更新源收紧为 HTTPS（本地调试除外）
-
-**iOS 般丝滑的顺手优化**
-
-- ⏱ 时钟 / 天空定时器在隐藏到托盘、收起为小窗时全停；光标轮询窗口隐藏或销毁即自清
-- 🎞 动效默认「始终播放」，系统「减少动态效果」不再自动介入；只有你在设置里显式选「关闭」才一次性停掉全部 CSS 动画、canvas 粒子、地球逐帧循环与雷达扫掠
-- 🖐 模块排序拖动时所有行禁过渡（此前只有被拖行禁 → 挤位拖尾）；AQI 指针改 `transform` 合成层位移；设置面板滚动期同步关掉自身 30px 模糊
-- 🧠 缓存按地点分桶 + 容量上限；雷达失败负缓存与并发合并生效；隐藏态不再无效刷新
-
-**发版后热修 · v1.0.29 同版 OTA（已推送）**
-
-> v1.0.28 发布后用户反馈「降水雷达不转」，定位为动效策略误改，已修复并通过 OTA 原地推送：触发号递增至 1.0.29，同一 Release 原地替换三件套（不新建 Release），已装 1.0.28 用户下次启动检查即收更新提示。
-
-- 🌧 **修复「降水雷达不转」**：本版曾把动效默认从「始终播放」改成「跟随系统」，并新增「系统要求减少动效就全局静止」的规则；本机 `prefers-reduced-motion: reduce = true`，于是扫掠线与回波帧轮播被一起掐掉。现已把默认恢复「始终播放」、**彻底移除系统偏好自动介入**，只有设置里手动选「关闭」才静止；旧落盘的 `system` 会自动归位为开启。
-- ✅ 自检补上此前缺的「帧是否真在推进」断言，另加「系统减动效不得自动静止 / 默认扫掠旋转 / 用户关闭后静止 / 复位后恢复」共 6 条，`--shot 30 PASS / 0 FAIL`。
-- 🧹 顺手收尾：雷达帧定时器在窗口隐藏到托盘时撤掉、回来按播放态重建，不再空转。
-- ✅ **发布验证**：`releases/latest/download/latest.yml` HTTP 200 与本地逐字一致（version 1.0.29）、exe 直链 HTTP 206；`--shot-update` 更新链路 2 PASS / 0 FAIL。
-
-## 📋 目录
-
-- [功能一览](#-功能一览)
-- [v1.0.28 · 稳定性与丝滑度改进](#-v1028--稳定性与丝滑度改进)
-- [快速开始](#-快速开始)
-  - [下载安装](#下载安装)
-  - [开发与构建](#开发与构建)
-  - [OTA 更新部署](#ota-更新部署)
-- [目录结构](#-目录结构)
-- [常见说明](#-常见说明)
-- [致谢](#-致谢)
-- [免责声明](#️-免责声明)
+---
 
 ## 🚀 快速开始
 
-### 下载安装
+### 1. 下载安装
 
-当前正式版到 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 **`SkyWeather-Setup-1.1.2.exe`**，双击安装即可。装好后常驻托盘，可在设置里开关开机自启、窗口置顶；后续版本可直接通过内置在线更新升级，无需重新下载。`main` 分支的 **v1.1.3** 已完成审计加固，待确认后按下方 OTA 流程发布。
+前往 [**Releases 页面**](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载最新版本：
 
-### 开发与构建
+- **`SkyWeather-Setup-1.1.4.exe`**：Windows 10 / 11 x64 安装包（NSIS，可选安装目录，创建桌面与开始菜单快捷方式）。
 
+> [!NOTE]
+> 本项目当前采用**无代码签名构建**，Windows SmartScreen 首次运行可能提示「Windows 已保护你的电脑」——点击「更多信息 → 仍要运行」即可；OTA 完整性依赖 `latest.yml` 的 SHA-512 与大小校验。
+
+### 2. 首次使用
+
+1. 安装并启动后，程序常驻系统托盘并显示天气主窗；
+2. 首次运行默认根据 IP 自动定位；也可点击左上角地点胶囊，搜索并添加任意城市 / 区县，或在设置中开启「使用当前位置（自动定位）」；
+3. 点击右上角 `×` 仅隐藏到托盘（不会退出）；退出请通过托盘右键菜单或设置页「退出程序」；
+4. 拖动窗口到屏幕顶端即可自动收起为吸顶温度小窗，拖离顶部恢复完整插件。
+
+### 3. 环境要求
+
+- Windows 10 / 11 x64
+- 需要网络访问天气与地图数据源（国内源优先，海外源自动兜底）
+- 无需安装任何运行时、账号或 API Key
+
+---
+
+## 🧩 数据来源与降级
+
+所有来源均为免密钥公开接口，界面「来源」行按分段如实标注：
+
+| 分段 / 能力 | 数据来源 | 说明 |
+| :--- | :--- | :--- |
+| 实况 / 官方预警 / 生活指数 | 中国天气网（d1 / toy1） | 国内优先；`dataSK / alarmDZ / dataZS` 解析 |
+| 7 天预报 / 日出日落 / 空气 PM | itboy 天气聚合 | 国内补充源，与 Open-Meteo 按日期对齐覆盖 |
+| 逐时 / 分钟级 / UV / 花粉 / 历史归档 | Open-Meteo | 国内无免密钥字段的海外补充源；失败自动降级 |
+| 空气质量完整分项 | Open-Meteo Air Quality + 国内 PM | 中国 AQI（GB 3095-2012）本地计算，缺失不误报 |
+| 地名搜索 / 逆地理 | OpenStreetMap Nominatim + Open-Meteo Geocoding | 双源并行合并 + 中文/拼音召回排序 |
+| IP 定位 | ip-api + pconline + ipwho.is | 三源投票取最深名字链，再按名字精化到区县 / 街道 |
+| 降水雷达 | RainViewer | 回波帧 + 时间轴拖动 / 播放，底图来自高德卫星瓦片 |
+| 万年历 / 节假日 | lunar-javascript | 农历、宜忌、节气、法定节假日「休 / 班」 |
+
+- **降级链路**：国内源失败 → 自动回落 Open-Meteo；Open-Meteo 天气失败 → 国内实况/7天仍可单独成图；全部失败 → 同地点上一份好数据带「已过期」标记续用。
+- **缺测与真实零值**：`null / undefined / NaN` 统一显示 `--` 或「暂无数据」，与真实 `0°C / 0mm / 0% / 0m 能见度` 严格区分，不伪造数据。
+- **隐私**：无账号体系、无遥测上报；所有配置保存在本地 Electron `userData` 目录（`settings.json` + `.bak` 备份），天气/地名/雷达仅向上述公开数据源发起请求。
+
+---
+
+## 🔄 OTA 更新
+
+客户端内置 GitHub Releases 通用更新源：
+
+- 启动约 30 秒后首检，之后每 4 小时检查一次；发现新版本弹横幅提醒（也可在 设置 → 软件更新 手动检查 / 自定义 HTTPS 更新源，本地调试允许 `localhost` HTTP）；
+- 点击「立即更新」后台下载，完成后提示「立即重启」安装；`electron-updater` 校验 `latest.yml` 中的 SHA-512 与文件大小；
+- **无签名模式（v1.1.4 起）**：不进行代码签名、不写入 `publisherName`、运行时不强制 Authenticode 验签。完整性由 HTTPS 传输 + `latest.yml` SHA-512 保证；
+
+### 发布新版本
+
+```powershell
+# 1) 更新 package.json / package-lock.json 版本号
+# 2) 本地生成可上传的 ASCII 三件套（不上传、不创建 Release）
+npm run build:release
 ```
-git clone https://github.com/kmnn111/sky-weather-widget.git
-cd sky-weather-widget
-npm install        # 安装依赖
-npm start          # 开发运行
-npm run dist       # 打包 NSIS 安装包 → dist/云上晴雨天气台-Setup-x.y.z.exe
-npm run build:release  # OTA 发布包 → dist-gh/SkyWeather-Setup-x.y.z.exe(.blockmap) + latest.yml（无签名构建）
-npm test           # 统一回归入口：单元 + 现有 probe + 离线渲染回归 + --shot 系列
-```
 
-数据源（国内直连、免密钥）：
-
-- **国内源优先**（对齐主流手机厂商天气 App 的数据口径）：[中国天气网](http://www.weather.com.cn)（实况 / 7 天预报 / 日出日落 / 官方预警 / 生活指数）+ itboy 天气聚合（7 天 / 空气质量），失败自动降级海外源；界面「来源」行**分段如实标注**（实况 / 7 天 / 空气 / 逐时 / 预警各段来自谁，悬停看明细），国内源是否生效一目了然；
-- **海外源补充**（国内无免密钥接口的字段）：[Open-Meteo](https://open-meteo.com)（逐时 / 分钟级 / UV / 花粉 / 历史归档）、[Nominatim](https://nominatim.org)（地名搜索 / 逆地理）、[RainViewer](https://www.rainviewer.com)（降水雷达回波）。
-- **网络环境适配**：国内源走国内 CDN（实测毫秒级）；境外源慢/不可达（部分移动宽带直连场景）时自动降级不阻塞——地名搜索改为**双源并行合并 + 智能排序**（精确名 > 行政级别 > 人口，外地同名小村镇自动降权），并以中国天气网地名库的拼音做**二次召回**（如搜「慈溪」不会再冒出安徽/广西同名小村）；自动定位采用 **IP 三源投票**（ip-api + pconline 国内库 + ipwho.is）取最深名字链再精化坐标，能到区县不糊弄成地级市。换网络后跑 `node probe-net.js` 可一键诊断各数据源可达性。
-
-### OTA 更新部署
-
-发新版时，运行 `npm run build:release`，把 `dist-gh` 目录下 **3 个文件**上传到同一个 HTTP(S) 目录（或 GitHub Release）：
+产物位于 `dist-gh/`：
 
 | 文件 | 说明 |
-| --- | --- |
-| `latest.yml` | 更新元数据（版本号、校验和） |
-| `SkyWeather-Setup-x.y.z.exe` | 安装包本体 |
-| `SkyWeather-Setup-x.y.z.exe.blockmap` | 差分更新块映射（可选，缺失则全量下载） |
+| :--- | :--- |
+| `latest.yml` | 更新元数据（version / path / sha512 / size / releaseDate） |
+| `SkyWeather-Setup-x.y.z.exe` | 安装包本体（ASCII 文件名，GitHub `releases/latest/download` 直链不 404） |
+| `SkyWeather-Setup-x.y.z.exe.blockmap` | 差分更新块映射（可选，缺失回退全量下载） |
 
-> 用 GitHub Release 作更新源时资产名必须 ASCII：`SkyWeather-Setup-x.y.z.exe`（中文文件名在 `/releases/latest/download/` 直链下会 404）。`build:release` 固定输出 ASCII 三件套并自动校验 `latest.yml` 的 version/url/path/sha512/size 与安装包逐项一致，不一致直接失败。
->
-> **无签名发布（v1.1.4 起）**：按项目要求不做 Windows 代码签名：`build-release` 会清除签名环境变量、剥离 `publisherName` 字段，`app-update.yml` 不再含 `publisherName`，客户端也不做 Authenticode 强制验签；OTA 完整性仅依赖 `latest.yml` 的 SHA-512 与大小校验。
->
-> **历史兼容性说明**：此前发布的 `v1.1.3` 是未签名构建但曾写入 `publisherName: [CN=SkyWeather Studio]` 并启用运行时验签，因此已安装 `v1.1.3` 的客户端无法自动升级到后续无签名版本，需要手动下载安装 `v1.1.4` 及以后版本一次；`v1.1.2` 及更早客户端不含该限制，可正常自动更新到 `v1.1.4`。
+`build-release.js` 会自动校验 `latest.yml` 与安装包的版本 / ASCII 文件名 / path / size / SHA-512 完全一致，并显式清除签名环境变量、剥离 `publisherName`，确保产出为一致的无签名三件套。
 
-用户端两种接入方式：
+> [!IMPORTANT]
+> 历史兼容说明：`v1.1.3` 曾是未签名但带 `publisherName` 强制验签的构建，已安装 `v1.1.3` 的客户端无法自动 OTA 到无签名的 `v1.1.4+`，需要手动下载安装一次 `v1.1.4`；`v1.1.2` 及更早客户端可直接自动更新到 `v1.1.4`。
 
-1. **内置更新源**（推荐）：`main.js` 的 `DEFAULT_UPDATE_URL` 已内置 GitHub Releases 直链，装好即自动收到更新提醒（也可打包前改为自己的目录地址）；
-2. **手动配置**：在 设置 → 软件更新 里填写更新服务器地址。
+---
+
+## 🛠 从源码运行与构建
+
+开发环境要求：Windows 10 / 11 x64、Node.js ≥ 22.12（Electron 45 要求）、npm。
+
+```powershell
+git clone https://github.com/kmnn111/sky-weather-widget.git
+cd sky-weather-widget
+
+npm install          # 安装依赖（Electron 45 / electron-builder / koffi / lunar-javascript）
+npm start            # 开发运行
+npm test             # 统一全量回归（单元 + probe + 离线渲染回归 + --shot 系列）
+
+npm run build:release  # 无签名 OTA 三件套 → dist-gh/
+npm run dist           # 本地中文名安装包 → dist/云上晴雨天气台-Setup-x.y.z.exe
+npm run pack           # 免安装目录 → dist/win-unpacked/
+```
+
+> [!TIP]
+> 若使用 npm 12+ 且首次安装后缺少 `node_modules/electron/dist`（npm 默认拦截部分 lifecycle script），执行一次 `node node_modules/electron/install.js` 即可补齐 Electron 二进制。
+
+### 测试矩阵
+
+```powershell
+node scripts/run-tests.js all          # 全量：unit + probes + e2e
+node scripts/run-tests.js unit         # 仅 node:test 单元（离线，30 条）
+node scripts/run-tests.js probes       # probe-cn / probe-geo / probe-net / probe-ext
+node scripts/run-tests.js e2e          # probe-regression + --shot-security + --shot 系列
+node scripts/run-tests.js e2e --offline # 不依赖网络与桌面手势（离线渲染回归 + 安全自检）
+```
+
+当前覆盖：单元 30 条、离线真实渲染回归 24 条（布局 / 来源悬浮卡 / 零值 / 动效三档 / 跨时区地球 / 导出与清理）、既有 probe（cn / geo / net / ext）与 `--shot` / `--shot-globe` / `--shot-dock` / `--shot-update` / `--shot-security` 全套 Electron 自检。
+
+---
+
+## ❓ 常见问题
+
+<details>
+<summary><strong>1. 鼠标移到「数据更新」上没看到来源，或来源内容不对？</strong></summary>
+
+把鼠标移到首屏右侧的 **「数据更新 … · 来源 … ⓘ」** 行上（无需点击），会弹出玻璃悬浮卡列出六段来源；鼠标移开立即收起。若显示「数据已过期，正在重试」或某段显示「暂无数据」，说明对应数据源暂时失败：可按 `F5` 刷新、检查网络，或在仓库根目录运行 `node probe-net.js` 诊断各数据源可达性。
+
+</details>
+
+<details>
+<summary><strong>2. 顶到屏幕顶端的温度小窗找不到了 / 多显示器位置不对？</strong></summary>
+
+1. 设置 → 窗口 确认开启 **「顶部吸附」**；
+2. 吸顶小窗平时在普通程序窗口**后面**（桌面部件语义），不会遮挡浏览器；按 `Win + D` 或任务栏右下角「显示桌面」时会随壁纸浮出；
+3. 想要它一直压在其它程序上面，请开启 **「窗口置顶显示」**；
+4. 小窗位置按「显示器 ID + 相对位置」记忆，支持负坐标副屏、DPI / 分辨率变化与显示器拔除后的自动回屏；若刚换过显示器布局，拖到目标屏幕顶部重新吸附一次即可更新记忆。
+
+</details>
+
+<details>
+<summary><strong>3. 降水雷达帧不动 / 想要减少动画？</strong></summary>
+
+设置 → 动效 提供三档：
+- **开启（默认）**：始终播放，不受系统设置影响；
+- **跟随系统**：系统开启「减少动态效果」时，仅关闭光晕、飞鸟、粒子、卡面扫光等**装饰动画**，保留雷达回波帧轮播、地球、进度条等**功能性动画**；
+- **关闭**：全部静止（含雷达扫掠与帧轮播）。
+
+另外雷达卡在模块被关掉或窗口隐藏/收起时会自动停表，不会后台空转。
+
+</details>
+
+<details>
+<summary><strong>4. 在线更新失败、提示无法检查更新或想升级旧版本？</strong></summary>
+
+1. 检查网络能否访问 `github.com`；设置 → 软件更新 可手动检查或更换 HTTPS 更新源（本地调试支持 `http://127.0.0.1 / localhost`）；
+2. 若你安装过 **v1.1.3**：该版本内置了旧版 `publisherName` 验签，无法自动 OTA 到无签名的 `v1.1.4+`，请手动下载安装一次最新版 Release；
+3. 无签名构建首次运行可能触发 SmartScreen 提示，选择「更多信息 → 仍要运行」即可；更新包完整性仍会校验 `latest.yml` 的 SHA-512 与大小。
+
+</details>
+
+<details>
+<summary><strong>5. 天气数据准不准？多个来源为什么数字略有差异？</strong></summary>
+
+实况 / 7 天 / 官方预警优先采用国内源（中国天气网、itboy 聚合），逐时 / 分钟级降水 / UV / 花粉 / 历史气候由 Open-Meteo 补充；不同气象模型的观测点与更新时间不同，界面会按分段如实标注来源，并在悬浮卡中给出每段明细。涉及出行与安全决策时请以当地气象台官方预警为准。
+
+</details>
+
+<details>
+<summary><strong>6. 开发时 Electron 启动失败或提示缺少二进制？</strong></summary>
+
+确认 Node.js ≥ 22.12，并执行 `node node_modules/electron/install.js` 补下载 Electron 45 二进制；Windows 上 Electron 需要可交互桌面会话运行（无桌面 / 纯 SSH 服务会话无法创建透明窗口）。
+
+</details>
+
+---
 
 ## 📁 目录结构
 
 ```
 sky-weather-widget/
-├── main.js             # 主进程：窗口 / 吸顶小窗 / 托盘 / OTA / IPC
-├── preload.js          # 上下文桥接（事件订阅返回解绑函数）
-├── geo.js              # 数据层：地名 / 网络重试兜底
-├── cn-source.js        # 国内源：中国天气网 + itboy（归一化合并 / 天气码映射）
-├── lib/                # 可单测纯逻辑：IPC 信任/限流、keyed inflight、吸顶几何、归档日期、OTA 发布者/清单校验
-├── tests/unit/         # node:test 单元回归（30 条，离线）
+├── main.js                    # 主进程：窗口 / 吸顶小窗 / 托盘 / OTA / IPC 安全边界
+├── preload.js                 # contextBridge 桥接（事件订阅返回解绑函数）
+├── geo.js / cn-source.js      # 地名解析与双源搜索 / 国内天气源归一化与合并
+├── ext-guard.js               # 外链白名单与安全打开
+├── lib/                       # 纯逻辑：IPC 校验限流 / keyed inflight / 多屏几何 / 归档日期 / latest.yml 校验
 ├── renderer/
-│   ├── index.html
-│   ├── app.js          # UI 渲染与交互（惯性滚动、窗口拖拽）
-│   ├── fx.js           # 天气动画（日月云星）
-│   ├── globe.js        # 昼夜地球（SVG 球体 + 晨昏线）
-│   ├── lunar.js        # 万年历（农历 / 宜忌 / 节假日）
-│   ├── weather.js      # 天气数据解析与展示
-│   ├── icons.js        # 天气图标
-│   └── styles.css      # 宫崎骏风格主题（含夜色星空）
-├── assets/             # 图标与字体
-├── scripts/            # 构建与发版脚本
-├── fake-ota-server.js  # 本地假 OTA 源（更新链路自检用）
-├── probe-regression.js # 离线 fixture 真实渲染回归（解绑/0与缺值/动效三档/跨时区地球/溢出对比度）
-├── probe-net.js        # 数据源网络诊断（换网络后跑一遍即知各源状况）
-├── scripts/run-tests.js # 统一测试入口（npm test）
-├── scripts/build-release.js # ASCII 发布三件套 + latest.yml 一致性校验（无签名构建）
-└── dist-gh/            # build:release 产物（可上传 Release 的三件套）
+│   ├── index.html             # 天光主窗 / 设置面板 / 来源悬浮卡挂载点
+│   ├── living-sky.css         # Living Sky 天光玻璃视觉、夜色、悬浮卡
+│   ├── styles.css             # 卡片 / 扩展四联卡 / 动画与性能兜底
+│   ├── app.js                 # 主界面渲染、单位、滚动、来源悬浮卡交互
+│   ├── extra.js               # 16 张扩展卡、降水雷达、提醒、分享卡
+│   ├── globe.js / fx.js       # 昼夜地球 / 天气粒子与天空氛围
+│   ├── weather.js / lunar.js  # 天气码 / AQI / 生活指数 / 万年历
+│   └── icons.js               # 天气 SVG 图标
+├── assets/                    # 应用图标与字体
+├── docs/images/               # README 预览与界面截图
+├── tests/unit/                # node:test 单元回归
+├── probe-*.js                 # 国内源 / 地名 / 网络 / 扩展渲染 / 离线回归探针
+├── scripts/run-tests.js       # 统一测试入口（npm test）
+├── scripts/build-release.js   # 无签名 ASCII 发布三件套 + latest.yml 校验
+├── fake-ota-server.js         # 本地假 OTA 源（更新链路自检）
+└── package.json               # v1.1.4 · Electron ^45.1.0
 ```
-
-## 📝 常见说明
-
-- **小窗记忆**：吸顶小窗位置跟随大窗平移自动对位，重启后按记忆位置还原。
-- **小窗常驻**：吸顶小窗是「桌面部件」——平时钉在壁纸层上方、待在所有程序窗口后面（不遮挡浏览器等任何程序），「显示桌面」（Win+D / 任务栏右下角小竖条）时随壁纸层一起浮出、始终不消失；打开「窗口置顶」开关则小窗常驻最上层（浮在程序之上）。大窗态保持系统正常最小化行为。
-- **夜色切换**：按当地日出日落精确翻转（以天气数据 sunrise / sunset 为准），不按固定钟点猜。
-- **更新横幅**：点「稍后」后同一版本只提醒一次；设置 → 软件更新 里可随时手动检查，已下载的更新可「立即重启」安装。
-- **动效三档**：设置 → 动效可选「开启（默认）/ 跟随系统（仅减装饰动画，保留雷达等功能动画）/ 关闭（全静止）」。
-- **调试自检**：`npm test`（或 `npm run test:unit` / `test:probes` / `test:e2e`）统一运行；`--shot` / `--shot-globe` / `--shot-update` / `--shot-dock` / `--shot-security` 为 Electron 真实自检入口，日常使用无需关心。`--offline` 仅跑不依赖网络/桌面手势的用例，`--no-dock` 跳过会操作桌面的 `--shot-dock`。
-
-## 🙏 致谢
-
-- [Open-Meteo](https://open-meteo.com) — 免费开源的天气 / 空气质量 API
-- [OpenStreetMap Nominatim](https://nominatim.org) — 地名检索
-- [lunar-javascript](https://github.com/6tail/lunar-javascript) — 农历与法定节假日
-- [Electron](https://www.electronjs.org) / [electron-builder](https://www.electron.build) — 桌面壳与在线更新
-- **许斌** — 认真试用与反馈（数据来源显示、搜索与定位、稳定性与流畅度的持续打磨；「记得每次都更新好文档」已定为本项目文档规范）
-
-## ⚠️ 免责声明
-
-本项目为个人自用工具，仅供学习交流，请勿用于商业用途。天气、空气与地名数据来自第三方公开接口（中国天气网、Open-Meteo、OpenStreetMap、RainViewer 等），其准确性与可用性以数据源为准。使用本项目产生的任何问题由使用者自行承担。
 
 ---
 
-**作者：大软子哥哥** · 如果对你有帮助，欢迎点个 ⭐ Star
+## 🙏 致谢与协议
+
+- [Open-Meteo](https://open-meteo.com/) — 逐时 / 分钟级 / 空气质量 / 花粉 / 历史归档开放天气 API
+- [中国天气网](http://www.weather.com.cn/) & [itboy 天气聚合](http://t.weather.itboy.net/) — 国内实况、预报、预警与生活指数
+- [OpenStreetMap Nominatim](https://nominatim.org/) — 地名搜索与逆地理编码
+- [RainViewer](https://www.rainviewer.com/) — 降水雷达回波帧
+- 高德地图 — 雷达卡卫星底图瓦片
+- [lunar-javascript](https://github.com/6tail/lunar-javascript) — 农历、宜忌、节气与节假日数据
+- [Electron](https://www.electronjs.org/) / [electron-builder](https://www.electron.build/) / [electron-updater](https://www.electron.build/auto-update) — 桌面壳、安装包与 OTA
+- 字体：HarmonyOS Sans SC（授权见 `assets/fonts/LICENSE-HarmonyOS-Sans.txt`）
+- 感谢许斌对数据来源显示、搜索定位与稳定性提出的持续反馈
+
+本项目基于 [MIT License](LICENSE) 开源；天气与地图数据版权归各数据提供方所有，仅供个人学习与日常参考。
+
+<div align="center">
+  <br />
+  如果这朵桌面上的天光让你的每次抬头都更舒服一点，欢迎点亮一颗 ⭐ <strong>Star</strong> 支持！
+</div>
