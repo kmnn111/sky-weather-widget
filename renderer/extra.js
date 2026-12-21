@@ -9,11 +9,13 @@
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
   // 单位显示统一走 app.js 的 SkyUnits（本文件先于 app.js 加载，故用运行时查找 + 兜底）
   const U = () => window.SkyUnits;
-  const tC = v => (U() ? U().temp(v) : Math.round(Number(v) || 0) + '°');
-  const tN = v => (U() ? U().num(v) : Number(v) || 0);
-  const tD = v => (U() ? U().delta(v) : Math.round(Number(v) || 0) + '°');
-  const wTxt = kmh => (U() ? U().windText(kmh) : Math.round(Number(kmh) || 0) + ' km/h');
-  const wThr = ms => (U() ? U().windFromMs(ms) : (Number(ms) || 0).toFixed(1) + ' m/s');
+  const isNum = v => window.Weather ? Weather.isNum(v) : (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)));
+  const numOrNull = v => isNum(v) ? Number(v) : null;
+  const tC = v => (U() ? U().temp(v) : (isNum(v) ? Math.round(Number(v)) + '°' : '--'));
+  const tN = v => (U() ? U().num(v) : (isNum(v) ? Number(v) : NaN));
+  const tD = v => (U() ? U().delta(v) : (isNum(v) ? Math.round(Number(v)) + '°' : '--'));
+  const wTxt = kmh => (U() ? U().windText(kmh) : (isNum(kmh) ? Math.round(Number(kmh)) + ' km/h' : '--'));
+  const wThr = ms => (U() ? U().windFromMs(ms) : (isNum(ms) ? (Number(ms)).toFixed(1) + ' m/s' : '--'));
 
   /* ===================== 指数引擎 ===================== */
   // 紫外线（WHO 分级）
@@ -62,22 +64,31 @@
   // 洗车（未来 24h 降水概率 + 雨量）
   function washIndex(w) {
     const h = w.hourly, now = hourIdx(h.time);
-    let pop = 0, sum = 0;
+    let pop = null, sum = 0, any = false;
     for (let i = now; i < Math.min(now + 24, h.time.length); i++) {
-      pop = Math.max(pop, Number(h.precipitation_probability[i]) || 0);
-      sum += Number(h.precipitation[i]) || 0;
+      const p = numOrNull(h.precipitation_probability && h.precipitation_probability[i]);
+      const s = numOrNull(h.precipitation && h.precipitation[i]);
+      if (p !== null) { pop = pop === null ? p : Math.max(pop, p); any = true; }
+      if (s !== null) { sum += s; any = true; }
     }
-    const gust = Number(w.current.wind_gusts_10m) || 0;
+    if (!any || pop === null) return { lv: '--', tone: '', seg: 0, pop: null, sub: '降水数据暂不可用' };
+    const gust = numOrNull(w.current.wind_gusts_10m);
+    const gusty = gust !== null && gust > 43.2;
     if (pop >= 60 || sum > 0.5) return { lv: '不宜', tone: 'bad', seg: 4, pop, sub: '未来 24h 有降水' };
     if (pop >= 40) return { lv: '不太适宜', tone: 'warn', seg: 3, pop, sub: '降水概率偏高' };
     if (pop >= 20) return { lv: '较适宜', tone: '', seg: 2, pop, sub: '可能有零星小雨' };
-    return { lv: gust > 12 ? '较适宜' : '适宜', tone: '', seg: 3 - (gust > 12 ? 1 : 0), pop, sub: gust > 12 ? '风大易落灰' : '未来 24h 无降水' };
+    return { lv: gusty ? '较适宜' : '适宜', tone: '', seg: 3 - (gusty ? 1 : 0), pop, sub: gusty ? '风大易落灰' : '未来 24h 无降水' };
   }
   // 晾晒（降水概率 + 湿度 + 云量综合）
   function dryIndex(w) {
     const c = w.current, h = w.hourly, now = hourIdx(h.time);
-    let pop = 0, hum = Number(c.relative_humidity_2m) || 0, cloud = Number(c.cloud_cover) || 0;
-    for (let i = now; i < Math.min(now + 12, h.time.length); i++) pop = Math.max(pop, Number(h.precipitation_probability[i]) || 0);
+    let pop = null;
+    const hum = numOrNull(c.relative_humidity_2m), cloud = numOrNull(c.cloud_cover);
+    for (let i = now; i < Math.min(now + 12, h.time.length); i++) {
+      const p = numOrNull(h.precipitation_probability && h.precipitation_probability[i]);
+      if (p !== null) pop = pop === null ? p : Math.max(pop, p);
+    }
+    if (pop === null || hum === null || cloud === null) return { lv: '--', tone: '', sub: '湿度/云量/降水数据暂不可用', seg: 0 };
     if (pop < 10 && hum < 65 && cloud < 50) return { lv: '极佳', tone: 'good', sub: '湿度 ' + Math.round(hum) + '% · 日照充足', seg: 4 };
     if (pop < 25 && hum < 78) return { lv: '较好', tone: 'good', sub: '湿度 ' + Math.round(hum) + '% · 适宜晾晒', seg: 3 };
     if (pop < 50) return { lv: '一般', tone: '', sub: '云量较多，晾干偏慢', seg: 2 };
@@ -87,9 +98,11 @@
   // 感冒（昼夜温差 + 湿度 + 低温）
   function coldIndex(w) {
     const d = w.daily;
-    const hi = Number(d.temperature_2m_max[0]), lo = Number(d.temperature_2m_min[0]);
+    const hi = numOrNull(d.temperature_2m_max && d.temperature_2m_max[0]);
+    const lo = numOrNull(d.temperature_2m_min && d.temperature_2m_min[0]);
+    if (hi === null || lo === null) return { lv: '--', tone: '', seg: 0, delta: null, lo: null, hi: null };
     const delta = hi - lo;
-    const hum = Number(w.current.relative_humidity_2m) || 0;
+    const hum = numOrNull(w.current.relative_humidity_2m) ?? 0;
     let score = 0;
     if (delta >= 12) score += 2; else if (delta >= 8) score += 1;
     if (hum >= 85) score += 2; else if (hum >= 70) score += 1;
@@ -159,14 +172,16 @@
   function renderReal(w, air) {
     // — 紫外线 —
     const h = w.hourly, now = hourIdx(h.time);
-    const uvNow = Number(h.uv_index && h.uv_index[now]) || Number(w.daily.uv_index_max[0]) || 0;
-    const uvMax = Number(w.daily.uv_index_max[0]) || uvNow;
-    const u = uvLevel(uvMax);
+    const uvCur = numOrNull(h.uv_index && h.uv_index[now]);
+    const uvPeak = numOrNull(w.daily && w.daily.uv_index_max && w.daily.uv_index_max[0]);
+    const uvNow = uvCur !== null ? uvCur : uvPeak;
+    const uvMax = uvPeak !== null ? uvPeak : uvNow;
+    const u = uvMax !== null ? uvLevel(uvMax) : { lv: '--', tone: '', seg: 0, adv: '紫外线数据暂不可用' };
     const uvEl = $('modUv');
     if (uvEl) {
       uvEl.querySelector('.x-body').innerHTML =
-        `<div class="x-val">${Math.round(uvMax)}</div>` +
-        `<div class="x-sub">UV 指数 · 现在 ${Math.round(uvNow)} · 今日峰值</div>` +
+        `<div class="x-val">${uvMax !== null ? Math.round(uvMax) : '--'}</div>` +
+        `<div class="x-sub">UV 指数 · 现在 ${uvNow !== null ? Math.round(uvNow) : '--'} · 今日峰值</div>` +
         segBar(u.seg, 5, 'x-uv-segs') +
         `<div class="x-adv">${esc(u.adv)}</div>`;
       uvEl.querySelector('.x-badge-slot').innerHTML = badge(u.lv, u.tone);
@@ -180,10 +195,10 @@
       if (ah && ['birch_pollen', 'grass_pollen', 'ragweed_pollen'].every(k => Array.isArray(ah[k]))) {
         const pi = hourIdx(ah.time);
         vals = [
-          ['桦树花粉', Number(ah.birch_pollen[pi]) || 0],
-          ['草花粉', Number(ah.grass_pollen[pi]) || 0],
-          ['豚草花粉', Number(ah.ragweed_pollen[pi]) || 0]
-        ];
+          ['桦树花粉', numOrNull(ah.birch_pollen[pi])],
+          ['草花粉', numOrNull(ah.grass_pollen[pi])],
+          ['豚草花粉', numOrNull(ah.ragweed_pollen[pi])]
+        ].filter(x => x[1] !== null);
       }
       const worst = vals.length ? vals.reduce((a, b) => b[1] > a[1] ? b : a) : null;
       const wl = worst ? pollenLevel(worst[1]) : null;
@@ -201,47 +216,56 @@
     // — 风力罗盘 —
     const wdEl = $('modWind');
     if (wdEl) {
-      const spd = Number(w.current.wind_speed_10m) || 0;   // Open-Meteo 默认 km/h
-      const gust = Number(w.current.wind_gusts_10m) || 0; // km/h
-      const deg = Number(w.current.wind_direction_10m) || 0;
+      const spd = numOrNull(w.current.wind_speed_10m);   // Open-Meteo 默认 km/h
+      const gust = numOrNull(w.current.wind_gusts_10m);  // km/h
+      const deg = numOrNull(w.current.wind_direction_10m);
       // beaufort() 收 m/s；此前直接喂 km/h，风力等级被放大约 3 倍、卡面还把 km/h 数字标成 m/s
-      const bft = window.Weather ? Weather.windLevel(spd) : beaufort(spd / 3.6);
-      const wp = U() ? U().windParts(spd) : { num: (spd / 3.6).toFixed(1), unit: 'm/s' };
-      const gp = U() ? U().windParts(gust) : { num: (gust / 3.6).toFixed(1), unit: 'm/s' };
+      const bft = spd === null ? null : (window.Weather ? Weather.windLevel(spd) : beaufort(spd / 3.6));
+      const wp = U() ? U().windParts(spd) : { num: spd === null ? '--' : (spd / 3.6).toFixed(1), unit: 'm/s' };
+      const gp = U() ? U().windParts(gust) : { num: gust === null ? '--' : (gust / 3.6).toFixed(1), unit: 'm/s' };
       wdEl.querySelector('.x-body').innerHTML =
         `<div class="x-wind-wrap"><div class="x-compass"><svg viewBox="0 0 76 76" aria-hidden="true">
           <circle cx="38" cy="38" r="32" class="xc-face"/>
           <g class="xc-tick"><path d="M38 10v5M38 66v5M10 38h5M66 38h5"/></g>
           <g class="xc-lab"><text x="38" y="9">N</text><text x="38" y="73">S</text><text x="71" y="41">E</text><text x="5" y="41">W</text></g>
-          <g class="xc-needle" style="transform:rotate(${deg}deg)"><path d="M38 14L43.5 34L38 29.6L32.5 34Z"/><rect x="37" y="29" width="2" height="26"/></g>
+          <g class="xc-needle" style="transform:rotate(${deg === null ? 0 : deg}deg);opacity:${deg === null ? 0 : 1}"><path d="M38 14L43.5 34L38 29.6L32.5 34Z"/><rect x="37" y="29" width="2" height="26"/></g>
         </svg></div>
         <div><div class="x-val">${wp.num}<span class="x-unit"> ${wp.unit}</span></div>
-        <div class="x-sub">${dirName(deg)}风 · 阵风 ${gp.num} ${gp.unit} · ${bft} 级</div></div></div>` +
-        `<div class="x-adv">${bft <= 3 ? '风力平稳，适合开窗通风' : bft <= 5 ? '风力适中，注意高空坠物' : '风力较强，出行注意防风'}</div>`;
-      wdEl.querySelector('.x-badge-slot').innerHTML = badge(bft + ' 级', bft >= 6 ? 'warn' : '');
-      setLv(wdEl, bft >= 8 ? 5 : bft >= 6 ? 4 : bft >= 4 ? 3 : bft >= 2 ? 2 : 1);
+        <div class="x-sub">${deg === null ? '风向未知' : dirName(deg) + '风'} · 阵风 ${gp.num} ${gp.unit}</div></div></div>` +
+        `<div class="x-adv">${bft === null ? '风力数据暂不可用' : bft <= 3 ? '风力平稳，适合开窗通风' : bft <= 5 ? '风力适中，注意高空坠物' : '风力较强，出行注意防风'}</div>`;
+      wdEl.querySelector('.x-badge-slot').innerHTML = badge(bft === null ? '--' : bft + ' 级', bft !== null && bft >= 6 ? 'warn' : '');
+      setLv(wdEl, bft !== null ? (bft >= 8 ? 5 : bft >= 6 ? 4 : bft >= 4 ? 3 : bft >= 2 ? 2 : 1) : 0);
     }
     // — 能见度 —
     const vsEl = $('modVisib');
     if (vsEl) {
-      const raw = Number(w.current.visibility != null ? w.current.visibility : (h.visibility && h.visibility[now])) || 10000;
-      const v = visLevel(raw);
-      vsEl.querySelector('.x-body').innerHTML =
-        `<div class="x-val">${v.km >= 1 ? v.km.toFixed(1) : (v.km * 1000).toFixed(0)}<span class="x-unit"> ${v.km >= 1 ? 'km' : 'm'}</span></div>` +
-        `<div class="x-sub">${v.lv}</div>` +
-        segBar(v.seg, 5, 'x-vis-segs') +
-        `<div class="x-adv">${v.km >= 10 ? '视野开阔，正常出行' : v.km >= 4 ? '略有薄雾，驾驶注意车距' : '能见度低，减速慢行'}</div>`;
-      vsEl.querySelector('.x-badge-slot').innerHTML = badge(v.lv, v.tone);
-      setLv(vsEl, Math.max(1, Math.min(5, 6 - v.seg))); // 能见度越差雾效越浓
+      // 真零值 0m = 强浓雾，绝不能用 `|| 10000` 回退成「视野开阔 10km」
+      const cur = numOrNull(w.current.visibility);
+      const hrly = numOrNull(h.visibility && h.visibility[now]);
+      const raw = cur !== null ? cur : hrly;
+      if (raw === null || raw < 0) {
+        vsEl.querySelector('.x-body').innerHTML = '<div class="x-val">--</div><div class="x-sub">能见度数据暂不可用</div>';
+        vsEl.querySelector('.x-badge-slot').innerHTML = badge('数据缺失', '');
+        setLv(vsEl, 0);
+      } else {
+        const v = visLevel(raw);
+        vsEl.querySelector('.x-body').innerHTML =
+          `<div class="x-val">${v.km >= 1 ? v.km.toFixed(1) : (v.km * 1000).toFixed(0)}<span class="x-unit"> ${v.km >= 1 ? 'km' : 'm'}</span></div>` +
+          `<div class="x-sub">${v.lv}</div>` +
+          segBar(v.seg, 5, 'x-vis-segs') +
+          `<div class="x-adv">${v.km >= 10 ? '视野开阔，正常出行' : v.km >= 4 ? '略有薄雾，驾驶注意车距' : '能见度低，减速慢行'}</div>`;
+        vsEl.querySelector('.x-badge-slot').innerHTML = badge(v.lv, v.tone);
+        setLv(vsEl, Math.max(1, Math.min(5, 6 - v.seg))); // 能见度越差雾效越浓
+      }
     }
   }
 
   /* ===================== 批2：生活指数 ===================== */
   function renderLife4(w) {
     const c = w.current;
-    const feels = Number(c.apparent_temperature != null ? c.apparent_temperature : c.temperature_2m) || 0;
+    const feels = numOrNull(c.apparent_temperature) ?? numOrNull(c.temperature_2m);
     // 穿衣
-    const dr = dressIndex(feels);
+    const dr = feels === null ? { name: '--', sub: '体感温度数据暂不可用', adv: '请稍后重试' } : dressIndex(feels);
     const dEl = $('modDress');
     if (dEl) {
       const chips = ['短袖', '长袖', '薄外套', '大衣', '羽绒'];
@@ -257,9 +281,9 @@
     const wEl = $('modCarwash');
     if (wEl) {
       wEl.querySelector('.x-body').innerHTML =
-        `<div class="x-val">${ws.lv}洗车</div><div class="x-sub">${esc(ws.sub)}</div>` +
+        `<div class="x-val">${ws.lv === '--' ? '--' : esc(ws.lv) + '洗车'}</div><div class="x-sub">${esc(ws.sub)}</div>` +
         segBar(ws.seg, 4, 'x-wash-segs') +
-        `<div class="x-adv">降水概率 ${Math.round(ws.pop)}%（未来 24h）</div>`;
+        `<div class="x-adv">${ws.pop === null ? '降水概率暂不可用' : `降水概率 ${Math.round(ws.pop)}%（未来 24h）`}</div>`;
       wEl.querySelector('.x-badge-slot').innerHTML = badge(ws.lv, ws.tone);
       // 语义动效：适宜洗车（tone 空）→晴天星闪；不宜/不太适宜→雨珠滚落
       wEl.classList.toggle('sunny', !ws.tone);
@@ -350,16 +374,24 @@
     const same = [];
     let lastYear = null;
     for (let i = 0; i < times.length; i++) {
-      if (String(times[i]).slice(5) === mmdd && means[i] != null) {
+      const mv = numOrNull(means[i]);
+      if (String(times[i]).slice(5) === mmdd && mv !== null) {
         const yr = Number(String(times[i]).slice(0, 4));
-        same.push(Number(means[i]));
-        if (yr === now.getFullYear() - 1) lastYear = Number(means[i]);
+        same.push(mv);
+        if (yr === now.getFullYear() - 1) lastYear = mv;
       }
     }
     const avg = same.length ? same.reduce((a, b) => a + b, 0) / same.length : null;
-    const todayMean = (Number(w.daily.temperature_2m_max[0]) + Number(w.daily.temperature_2m_min[0])) / 2;
+    const hi0 = numOrNull(w.daily.temperature_2m_max && w.daily.temperature_2m_max[0]);
+    const lo0 = numOrNull(w.daily.temperature_2m_min && w.daily.temperature_2m_min[0]);
+    const todayMean = hi0 !== null && lo0 !== null ? (hi0 + lo0) / 2 : null;
     if (avg == null) {
       body.innerHTML = '<div class="x-adv">历史数据不足，换个大点的城市试试</div>';
+      return;
+    }
+    if (todayMean === null) {
+      body.innerHTML = `<div class="x-2col x-base"><span>常年同期 <b>${tC(avg)}</b></span><span>今日气温暂不可用</span></div>` +
+        `<div class="x-adv">近 ${same.length} 年同日均温 ${tC(avg)}</div>`;
       return;
     }
     const diff = todayMean - avg;
@@ -387,26 +419,31 @@
     const rTimes = rd.time || [], rSum = rd.precipitation_sum || [];
     // 近 7 天 = archive 尾 6 天 + 今天（预报实况）
     const days = [];
-    for (let i = Math.max(0, rTimes.length - 6); i < rTimes.length; i++) days.push({ t: String(rTimes[i]), v: Number(rSum[i]) || 0 });
-    days.push({ t: 'today', v: Number(w.daily.precipitation_sum[0]) || 0 });
-    // 本月 = archive 近 29 天 + 今天
-    let monthSum = Number(w.daily.precipitation_sum[0]) || 0, monthDays = monthSum >= 0.1 ? 1 : 0;
+    for (let i = Math.max(0, rTimes.length - 6); i < rTimes.length; i++) days.push({ t: String(rTimes[i]), v: numOrNull(rSum[i]) });
+    const todayP = numOrNull(w.daily.precipitation_sum && w.daily.precipitation_sum[0]);
+    days.push({ t: 'today', v: todayP });
+    // 近 30 天（archive 近 29 天 + 今天；旧文案写「本月」与实际口径不符）
+    let monthSum = todayP === null ? 0 : todayP, monthAny = todayP !== null, monthDays = todayP !== null && todayP >= 0.1 ? 1 : 0;
     for (let i = Math.max(0, rTimes.length - 29); i < rTimes.length; i++) {
-      const v = Number(rSum[i]) || 0;
+      const v = numOrNull(rSum[i]);
+      if (v === null) continue;
+      monthAny = true;
       monthSum += v;
       if (v >= 0.1) monthDays++;
     }
-    const weekSum = days.reduce((a, b) => a + b.v, 0);
-    const weekDays = days.filter(d => d.v >= 0.1).length;
-    const maxV = Math.max(1, ...days.map(d => d.v));
+    const validDays = days.filter(d => d.v !== null);
+    const weekSum = validDays.reduce((a, b) => a + b.v, 0);
+    const weekDays = validDays.filter(d => d.v >= 0.1).length;
+    const maxV = Math.max(1, ...validDays.map(d => d.v));
     const WD = ['日', '一', '二', '三', '四', '五', '六'];
     body.innerHTML =
       `<div class="x-bars">${days.map(d => {
         const nm = d.t === 'today' ? '今' : WD[new Date(d.t + 'T00:00').getDay()];
+        if (d.v === null) return `<div class="x-bcol"><i class="wet" style="height:2px;opacity:.35"></i><span>${nm}</span></div>`;
         const hpx = Math.round(d.v / maxV * 34);
         return `<div class="x-bcol"><i class="${d.v > 0 ? 'wet' : ''}" style="height:${Math.max(2, hpx)}px"></i><span>${nm}</span></div>`;
       }).join('')}</div>
-      <div class="x-2col"><span>本周降水 <b>${weekDays}</b> 天 · 累计 <b>${weekSum.toFixed(0)}mm</b></span><span>本月 <b>${monthDays}</b> 天 · <b>${monthSum.toFixed(0)}mm</b></span></div>`;
+      <div class="x-2col"><span>本周降水 <b>${weekDays}</b> 天 · 累计 <b>${weekSum.toFixed(0)}mm</b></span><span>近30天 <b>${monthDays}</b> 天 · <b>${monthAny ? monthSum.toFixed(0) + 'mm' : '--'}</b></span></div>`;
   }
   function renderPressure() {
     const el = $('modPressure');
@@ -420,13 +457,21 @@
     const h = w.hourly, now = hourIdx(h.time);
     const from = Math.max(0, now - 12), to = Math.min(h.time.length, now + 12);
     const seg = [];
-    for (let i = from; i < to; i++) seg.push(Number(h.pressure_msl[i]));
-    const cur = Number(w.current.pressure_msl) || seg[seg.length - 1] || 0;
-    const prev = Number(h.pressure_msl[Math.max(0, now - 3)]) || cur;
+    for (let i = from; i < to; i++) seg.push(numOrNull(h.pressure_msl[i]));
+    const validSeg = seg.map((v, i) => ({ v, i })).filter(x => x.v !== null);
+    const curRaw = numOrNull(w.current.pressure_msl);
+    const cur = curRaw !== null ? curRaw : (validSeg.length ? validSeg[validSeg.length - 1].v : null);
+    if (cur === null || !validSeg.length) {
+      el.querySelector('.x-badge-slot').innerHTML = badge('--', '');
+      body.innerHTML = '<div class="x-val">--</div><div class="x-adv">气压数据暂不可用</div>';
+      return;
+    }
+    let prev = validSeg[0].v;
+    for (const x of validSeg) { if (x.i <= Math.max(0, now - 3 - from)) prev = x.v; else break; }
     const d3 = cur - prev;
-    const mn = Math.min(...seg), mx = Math.max(...seg);
+    const mn = Math.min(...validSeg.map(x => x.v)), mx = Math.max(...validSeg.map(x => x.v));
     const span = Math.max(1, mx - mn);
-    const pts = seg.map((v, i) => `${(i / (seg.length - 1) * 240).toFixed(1)},${(46 - (v - mn) / span * 36).toFixed(1)}`).join(' ');
+    const pts = validSeg.map(x => `${(x.i / Math.max(1, seg.length - 1) * 240).toFixed(1)},${(46 - (x.v - mn) / span * 36).toFixed(1)}`).join(' ');
     const area = `0,56 ${pts} 240,56`;
     const trend = d3 >= 1 ? { lv: '上升', tone: 'good', txt: '气压回升，未来转晴趋势' } :
       d3 <= -1 ? { lv: '下降', tone: 'warn', txt: '气压走低，可能转阴雨' } :
@@ -446,25 +491,28 @@
     const jobs = locs.slice(0, 8).map(async l => {
       if (cityCache[l.id] && Date.now() - cityCache[l.id].ts < 10 * 60 * 1000) return;
       const r = await sky.cityCurrent(l.lat, l.lon, l.name, l.code);
-      if (r && r.current) cityCache[l.id] = {
-        t: Math.round(Number(r.current.temperature_2m)),
-        code: Number(r.current.weather_code), isDay: Number(r.current.is_day) !== 0, ts: Date.now()
-      };
+      if (r && r.current) {
+        const tv = numOrNull(r.current.temperature_2m);
+        const code = numOrNull(r.current.weather_code);
+        const isDay = isNum(r.current.is_day) ? Number(r.current.is_day) !== 0 : true;
+        cityCache[l.id] = { t: tv === null ? null : Math.round(tv), code, isDay, ts: Date.now() };
+      }
     });
     await Promise.all(jobs);
     renderCities();
   }
   function condMini(code) {
-    if (code == null) return { txt: '--', cls: '' };
-    if (code === 0) return { txt: '晴', cls: 'c-sun' };
-    if (code <= 2) return { txt: '多云', cls: 'c-cloud' };
-    if (code === 3) return { txt: '阴', cls: 'c-cloud' };
-    if (code <= 48) return { txt: '雾', cls: 'c-fog' };
-    if (code <= 57) return { txt: '毛毛雨', cls: 'c-rain' };
-    if (code <= 65) return { txt: '雨', cls: 'c-rain' };
-    if (code <= 67) return { txt: '冻雨', cls: 'c-rain' };
-    if (code <= 77) return { txt: '雪', cls: 'c-snow' };
-    if (code <= 82) return { txt: '阵雨', cls: 'c-rain' };
+    const c = numOrNull(code);
+    if (c === null) return { txt: '--', cls: '' };
+    if (c === 0) return { txt: '晴', cls: 'c-sun' };
+    if (c <= 2) return { txt: '多云', cls: 'c-cloud' };
+    if (c === 3) return { txt: '阴', cls: 'c-cloud' };
+    if (c <= 48) return { txt: '雾', cls: 'c-fog' };
+    if (c <= 57) return { txt: '毛毛雨', cls: 'c-rain' };
+    if (c <= 65) return { txt: '雨', cls: 'c-rain' };
+    if (c <= 67) return { txt: '冻雨', cls: 'c-rain' };
+    if (c <= 77) return { txt: '雪', cls: 'c-snow' };
+    if (c <= 82) return { txt: '阵雨', cls: 'c-rain' };
     return { txt: '雷雨', cls: 'c-storm' };
   }
   function renderCities() {
@@ -483,8 +531,8 @@
       if (w && w.current && w.daily) {
         const sr = (w.daily.sunrise && w.daily.sunrise[0] || '').slice(11) || '--:--';
         const ss = (w.daily.sunset && w.daily.sunset[0] || '').slice(11) || '--:--';
-        const feel = tC(w.current.apparent_temperature != null ? w.current.apparent_temperature : w.current.temperature_2m);
-        const hum = Math.round(Number(w.current.relative_humidity_2m) || 0) + '%';
+        const feel = tC(numOrNull(w.current.apparent_temperature) ?? numOrNull(w.current.temperature_2m));
+        const hum = isNum(w.current.relative_humidity_2m) ? Math.round(Number(w.current.relative_humidity_2m)) + '%' : '--';
         extraHtml = `<div class="x-city-brief">
           <div class="x-cb-grid">
             <div><span>体感温度</span><b>${feel}</b></div>
@@ -503,7 +551,7 @@
         <i class="x-chip ${cm.cls}">${cc && cc.isDay === false ? '☾' : ''}</i>
         <span class="x-cname">${esc(l.name)}</span>
         <span class="x-ccond">${cm.txt}</span>
-        <b>${cc ? tC(cc.t) : '--'}</b></div>`;
+        <b>${cc && cc.t !== null ? tC(cc.t) : '--'}</b></div>`;
     }).join('') + `<div class="x-addrow" data-addcity>＋ 添加城市（设置面板）</div>` + extraHtml;
     body.querySelectorAll('[data-cid]').forEach(r => {
       r.addEventListener('click', () => {
@@ -670,14 +718,19 @@
     // 播放循环（800ms × .6s opacity 交叉淡化：雨云移动肉眼可辨）
     // 只有用户显式「关闭动效」才掐掉雷达；系统「减少动态效果」不介入（用户口谕）。
     const quiet = () => document.body.classList.contains('motion-off');
+    const cardOff = () => {
+      const card = document.getElementById('modRadar');
+      return !card || card.classList.contains('mod-off') || getComputedStyle(card).display === 'none';
+    };
     const syncTimer = () => {
       if (radar.timer) { clearInterval(radar.timer); radar.timer = null; }
-      const active = radar.playing && !radar.dragging && layerEls.length > 1 && !quiet() && !document.hidden;
+      const active = radar.playing && !radar.dragging && layerEls.length > 1 && !quiet() && !document.hidden && !cardOff();
       if (playBtn) playBtn.textContent = active ? '❚❚' : '▶';
       if (!active) return;
       radar.timer = setInterval(() => {
         // tick 级双保险：运行中切到「关闭」或窗口隐藏到托盘，立即停帧不空转
         if (quiet() || document.hidden) return;
+        if (cardOff()) { clearInterval(radar.timer); radar.timer = null; return; }
         setFrame(radar.idx + 1);
       }, 800);
     };
@@ -887,14 +940,16 @@
     ctx.fillStyle = isDay ? 'rgba(32,48,74,.75)' : 'rgba(242,240,255,.8)';
     ctx.fillText(`${now.getMonth() + 1}月${now.getDate()}日 · ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]}`, 56, 562);
     const temp = w && w.current ? tC(w.current.temperature_2m) : '--';
-    const condTxt = w && w.current ? condMini(Number(w.current.weather_code)).txt : '';
+    const condTxt = w && w.current ? condMini(w.current.weather_code).txt : '--';
     ctx.font = '500 ' + (temp.length > 3 ? 112 : 150) + 'px system-ui, sans-serif'; // °F 三位数缩字防溢出
     ctx.fillStyle = isDay ? '#20304A' : '#FFFFFF';
     ctx.fillText(temp, 52, 720);
     ctx.font = '500 44px system-ui, "Microsoft YaHei", sans-serif';
     ctx.fillText(condTxt, 300, 716);
     if (w && w.current) {
-      const line3 = `${dirName(Number(w.current.wind_direction_10m) || 0)}风 ${wTxt(w.current.wind_speed_10m)} · 湿度 ${Math.round(Number(w.current.relative_humidity_2m) || 0)}%`;
+      const wd = numOrNull(w.current.wind_direction_10m);
+      const hum = numOrNull(w.current.relative_humidity_2m);
+      const line3 = `${wd === null ? '风向未知' : dirName(wd) + '风'} ${wTxt(w.current.wind_speed_10m)} · 湿度 ${hum === null ? '--' : Math.round(hum) + '%'}`;
       ctx.font = '400 28px system-ui, "Microsoft YaHei", sans-serif';
       ctx.fillStyle = isDay ? 'rgba(32,48,74,.8)' : 'rgba(242,240,255,.85)';
       ctx.fillText(line3, 56, 790);
@@ -1030,7 +1085,14 @@
 
   window.Extra = {
     renderAll, renderCities, refreshCities, renderRadar, ensureRadar, ensureArchive, paintShare,
-    moonInfo, uvLevel, dressIndex, beaufort, visLevel, hourIdx,
+    moonInfo, uvLevel, dressIndex, beaufort, visLevel, hourIdx, washIndex, dryIndex, coldIndex, condMini,
+    dispose() {
+      if (radar.timer) { clearInterval(radar.timer); radar.timer = null; }
+      radar.syncTimer = null;
+      window.removeEventListener('pointerup', endScrub);
+      window.removeEventListener('pointercancel', endScrub);
+      window.removeEventListener('blur', endScrub);
+    },
     hooks: { switchLocation: null, openPanel: null }, // app.js 注入
     _cityCache: cityCache
   };

@@ -22,10 +22,12 @@
     catKey: 'jiaqu',
     refreshTimer: null,
     lastDate: '',
+    calFollow: true,       // 万年历是否跟随当前月/今天（用户翻月后停跟，点「今天」恢复）
     fetchedAt: null,      // 天气数据最近一次成功更新时间
     failCount: 0,         // 连续失败次数（指数退避用）
     lastFetchTry: 0       // 最近一次发起刷新的时刻（防双触发）
   };
+  const cleanupFns = []; // pagehide 统一释放 preload 订阅 / 媒体查询监听
 
   /* ================= 单位换算中枢 =================
      显示单位与存储阈值严格隔离：数据字段、提醒规则阈值一律按 °C / km·h⁻¹ / m·s⁻¹ 原值存储，
@@ -33,25 +35,31 @@
   const SkyUnits = {
     isF() { return !!(state.settings && state.settings.unit === 'f'); },
     mode() { return (state.settings && state.settings.windUnit) || 'level'; },
-    num(c) { const v = Number(c); return Number.isFinite(v) ? (this.isF() ? v * 9 / 5 + 32 : v) : 0; },
-    temp(c) { return Math.round(this.num(c)) + '°'; },
-    delta(c) { const v = Number(c) || 0; return Math.round(this.isF() ? v * 9 / 5 : v) + '°'; }, // 温差只缩放、不加 32
+    // 缺值（null/undefined/''/NaN）返回 NaN / '--'；真实 0°C 必须仍显示 0°
+    num(c) { if (!Weather.isNum(c)) return NaN; const v = Number(c); return this.isF() ? v * 9 / 5 + 32 : v; },
+    temp(c) { const v = this.num(c); return Number.isFinite(v) ? Math.round(v) + '°' : '--'; },
+    tempNum(c) { const v = this.num(c); return Number.isFinite(v) ? Math.round(v) : '--'; },
+    delta(c) { const v = Weather.numOrNull(c); return v === null ? '--' : Math.round(this.isF() ? v * 9 / 5 : v) + '°'; }, // 温差只缩放、不加 32
     windParts(kmh) {
-      const v = Number(kmh) || 0, u = this.mode();
+      const u = this.mode();
+      const unit = u === 'ms' ? 'm/s' : u === 'kmh' ? 'km/h' : '级';
+      if (!Weather.isNum(kmh)) return { num: '--', unit };
+      const v = Number(kmh);
       if (u === 'ms') return { num: (v / 3.6).toFixed(1), unit: 'm/s' };
       if (u === 'kmh') return { num: String(Math.round(v)), unit: 'km/h' };
       return { num: String(Weather ? Weather.windLevel(v) : 0), unit: '级' };
     },
     windText(kmh) {
       const p = this.windParts(kmh);
+      if (p.num === '--') return '--';
       return p.unit === '级' ? p.num + '级' : p.num + ' ' + p.unit;
     },
-    windFromMs(ms) { return this.windText((Number(ms) || 0) * 3.6); }, // 提醒规则阈值以 m/s 存储
+    windFromMs(ms) { return Weather.isNum(ms) ? this.windText(Number(ms) * 3.6) : '--'; }, // 提醒规则阈值以 m/s 存储
     // 跨时区对齐：Open-Meteo 返回无后缀的当地墙钟 ISO 字符串，按 utc_offset_seconds 换算目标城市当前墙钟 Date
     cityNow(w) {
       const now = new Date();
       const docW = w || (state.data && state.data.weather);
-      if (!docW || !Number.isFinite(Number(docW.utc_offset_seconds))) return now;
+      if (!docW || !Weather.isNum(docW.utc_offset_seconds)) return now;
       const localOff = -now.getTimezoneOffset() * 60;
       const diffMs = (Number(docW.utc_offset_seconds) - localOff) * 1000;
       return Math.abs(diffMs) < 1000 ? now : new Date(now.getTime() + diffMs);
@@ -62,6 +70,10 @@
   /* ================= 时钟 & 天空 ================= */
   function tickClock() {
     const now = new Date();
+    const ms = now.getTime();
+    // 睡眠唤醒 / 定时器被系统冻结：超过 90s 才补一次主题与早晚报（期间 60s 定时器可能整段没跑）
+    const woke = lastTickAt > 0 && ms - lastTickAt > 90000;
+    lastTickAt = ms;
     const hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const ss = pad(now.getSeconds());
     $('clockHM').textContent = hm;
@@ -72,13 +84,26 @@
     if (ps) ps.textContent = ss;
     const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
     if (dateKey !== state.lastDate) {
+      const first = !state.lastDate;
       state.lastDate = dateKey;
       renderDateLine(now);
       renderPill(); // 跨天时刷新小窗的年月日 / 农历
+      if (!first && state.settings) {
+        // 跨午夜：主题、万年历「今天」高亮、相对日期（今天/明天/现在）全部滚动，并补刷新一天数据
+        updateSky();
+        if (state.calFollow) {
+          state.calY = now.getFullYear(); state.calM = now.getMonth() + 1; state.selDate = now;
+          renderAlmanac();
+        } else renderCalendar();
+        if (state.loc) {
+          if (state.data) renderAll();
+          loadWeather(true);
+        }
+      }
     }
-    if (now.getSeconds() === 0) checkBrief(); // 整分检查早晚报（8:00 / 20:00 一发即去重）
+    if (woke) updateSky();
+    if (now.getSeconds() === 0 || woke) checkBrief(); // 整分检查早晚报（8:00 / 20:00 一发即去重；唤醒补检）
     // 睡眠唤醒 / 定时器被系统冻结后按「数据年龄」补刷：60s 粒度，且不与定时刷新双触发
-    const ms = Date.now();
     if (ms - lastStaleCheck > 60000) {
       lastStaleCheck = ms;
       if (state.loc && state.settings && !document.hidden) {
@@ -87,7 +112,7 @@
       }
     }
   }
-  let lastStaleCheck = 0;
+  let lastStaleCheck = 0, lastTickAt = 0;
 
   function renderDateLine(now) {
     const info = Almanac.dayInfo(now);
@@ -112,7 +137,7 @@
         return now.getTime() >= sr && now.getTime() < ss;
       }
     }
-    return w && w.current ? !!w.current.is_day : (now.getHours() > 6 && now.getHours() < 19);
+    return w && w.current && Weather.isNum(w.current.is_day) ? Number(w.current.is_day) !== 0 : (now.getHours() > 6 && now.getHours() < 19);
   }
 
   let flipTimer = null;
@@ -120,7 +145,7 @@
     const w = state.data && state.data.weather;
     const now = SkyUnits.cityNow(w);
     const isDay = computeIsDay(w, now);
-    const group = w && w.current ? Weather.codeInfo(Number(w.current.weather_code) || 0, isDay).group : 'clear';
+    const group = w && w.current ? Weather.codeInfo(w.current.weather_code, isDay).group : 'clear';
     // setMode 统一设置 night 并重绘天空，paintSky 按目标城市当地时段渲染
     FX.setMode(group, isDay, now);
     // 降级/合并源可能只回部分分段：日月定位与翻转定时器都必须逐段判空
@@ -132,12 +157,17 @@
     updateTrayTemp(); // 昼夜翻转 → 托盘温度图标配色跟着换（fingerprint 保证不重复发 IPC）
     // 精确在日出/日落时刻翻转主题（不必等 60s 轮询或数据刷新）
     clearTimeout(flipTimer);
-    if (w && w.daily && w.daily.sunrise && w.daily.sunrise[0] && w.daily.sunset && w.daily.sunset[0]) {
-      const nexts = [w.daily.sunrise[0], w.daily.sunset[0]]
+    if (w && w.daily && Array.isArray(w.daily.sunrise) && Array.isArray(w.daily.sunset)) {
+      // 今日/明日日出日落都纳入，今天两次都过了也能精确排到明天日出
+      const nexts = [];
+      for (let i = 0; i < Math.min(2, w.daily.sunrise.length); i++) {
+        nexts.push(w.daily.sunrise[i], w.daily.sunset[i]);
+      }
+      const validNext = nexts
         .map(s => new Date(s).getTime())
         .filter(t => Number.isFinite(t) && t > now.getTime());
-      if (nexts.length) {
-        const delay = Math.min.apply(null, nexts) - now.getTime() + 1500;
+      if (validNext.length) {
+        const delay = Math.min.apply(null, validNext) - now.getTime() + 1500;
         flipTimer = setTimeout(updateSky, Math.min(delay, 2147483647));
       }
     }
@@ -156,19 +186,27 @@
     const cNow = SkyUnits.cityNow(w);
     const isDay = computeIsDay(w, cNow);
     const info = Weather.codeInfo(c.weather_code, isDay);
-    $('tempNow').textContent = Math.round(SkyUnits.num(c.temperature_2m));
+    const tNow = SkyUnits.tempNum(c.temperature_2m);
+    $('tempNow').textContent = tNow;
+    if ($('tempDeg')) $('tempDeg').style.display = tNow === '--' ? 'none' : '';
     $('nowIcon').innerHTML = `<span class="big-icon">${Icons.svg(info.icon, 28)}</span>`;
     $('condText').textContent = info.text;
+    const sr0 = d && Array.isArray(d.sunrise) ? d.sunrise[0] : null;
+    const ss0 = d && Array.isArray(d.sunset) ? d.sunset[0] : null;
     const sunInfo = isDay
-      ? (d.sunset[0] ? ` · 日落 ${d.sunset[0].slice(11)}` : '')
-      : (d.sunrise[0] ? ` · 日出 ${d.sunrise[0].slice(11)}` : '');
-    $('tempRange').textContent = `最高 ${SkyUnits.temp(d.temperature_2m_max[0])} / 最低 ${SkyUnits.temp(d.temperature_2m_min[0])}${sunInfo}`;
+      ? (ss0 && typeof ss0 === 'string' ? ` · 日落 ${ss0.slice(11)}` : '')
+      : (sr0 && typeof sr0 === 'string' ? ` · 日出 ${sr0.slice(11)}` : '');
+    // 日落/日出整段 nowrap：换行只发生在「·」之前，不把「日落」拆成两行（实机 480px 目检问题）
+    const dMax = Array.isArray(d && d.temperature_2m_max) ? d.temperature_2m_max[0] : null;
+    const dMin = Array.isArray(d && d.temperature_2m_min) ? d.temperature_2m_min[0] : null;
+    $('tempRange').innerHTML = `最高 ${esc(SkyUnits.temp(dMax))} / 最低 ${esc(SkyUnits.temp(dMin))}` +
+      (sunInfo ? `<span class="now-sun">${esc(sunInfo)}</span>` : '');
 
     const chips = [
       ['体感', SkyUnits.temp(c.apparent_temperature)],
-      ['湿度', `${c.relative_humidity_2m}%`],
-      [Weather.windDir(c.wind_speed_10m ? c.wind_direction_10m : 0), SkyUnits.windText(c.wind_speed_10m)],
-      ['气压', `${Math.round(c.pressure_msl)} hPa`]
+      ['湿度', Weather.isNum(c.relative_humidity_2m) ? `${Math.round(Number(c.relative_humidity_2m))}%` : '--'],
+      [Weather.windDir(c.wind_direction_10m), SkyUnits.windText(c.wind_speed_10m)],
+      ['气压', Weather.isNum(c.pressure_msl) ? `${Math.round(Number(c.pressure_msl))} hPa` : '--']
     ];
     // 朝晚霞概率：作为实况条下方一行轻巧副条展示（不破坏 4 栏对称，同时保留朝/晚霞信息）
     const glow = computeGlow(w, cNow);
@@ -230,22 +268,24 @@
 
   function renderHourly() {
     const w = state.data.weather;
+    const h = w.hourly;
+    if (!h || !Array.isArray(h.time) || !h.time.length) { $('hourlyScroll').innerHTML = ''; $('trendWrap').innerHTML = ''; return; }
     const now = SkyUnits.cityNow(w);
     const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:00`;
-    let idx = w.hourly.time.indexOf(nowStr);
-    if (idx < 0) idx = w.hourly.time.findIndex(t => t >= nowStr);
+    let idx = h.time.indexOf(nowStr);
+    if (idx < 0) idx = h.time.findIndex(t => t >= nowStr);
     if (idx < 0) idx = 0;
 
     let html = '';
-    for (let i = idx; i < Math.min(idx + 24, w.hourly.time.length); i++) {
-      const t = w.hourly.time[i];
-      const info = Weather.codeInfo(w.hourly.weather_code[i], w.hourly.is_day[i]);
-      const pop = w.hourly.precipitation_probability[i];
+    for (let i = idx; i < Math.min(idx + 24, h.time.length); i++) {
+      const t = h.time[i];
+      const info = Weather.codeInfo(h.weather_code && h.weather_code[i], h.is_day && h.is_day[i]);
+      const pop = Weather.numOrNull(h.precipitation_probability && h.precipitation_probability[i]);
       html += `<div class="h-item ${i === idx ? 'now' : ''}">
         <div class="h-time">${i === idx ? '现在' : t.slice(11, 13) + '时'}</div>
         <div class="h-icon">${Icons.svg(info.icon, 32)}</div>
-        <div class="h-temp">${SkyUnits.temp(w.hourly.temperature_2m[i])}</div>
-        <div class="h-pop">${pop > 0 ? '☂' + pop + '%' : ''}</div>
+        <div class="h-temp">${SkyUnits.temp(h.temperature_2m && h.temperature_2m[i])}</div>
+        <div class="h-pop">${pop !== null && pop > 0 ? '☂' + Math.round(pop) + '%' : ''}</div>
       </div>`;
     }
     $('hourlyScroll').innerHTML = html;
@@ -262,11 +302,22 @@
     const h = w.hourly;
     const n = Math.min(24, h.time.length - idx);
     if (n < 4) { el.innerHTML = ''; return; }
-    const temps = [], pops = [];
+    const rawT = [], pops = [];
+    for (let i = 0; i < n; i++) rawT.push(Weather.numOrNull(h.temperature_2m && h.temperature_2m[idx + i]));
+    // 温度缺值不得当 0°C 画进曲线（会把整条线拽到冰点）：有效点间线性插值，整体缺测则隐藏趋势
+    const validI = [];
+    rawT.forEach((v, i) => { if (v !== null) validI.push(i); });
+    if (validI.length < 2) { el.innerHTML = ''; return; }
+    const temps = rawT.slice();
     for (let i = 0; i < n; i++) {
-      temps.push(Number(h.temperature_2m[idx + i]) || 0);
-      pops.push(Number(h.precipitation_probability[idx + i]) || 0);
+      if (temps[i] !== null) continue;
+      let prev = -1, next = -1;
+      for (const vi of validI) { if (vi < i) prev = vi; else { next = vi; break; } }
+      if (prev >= 0 && next >= 0) temps[i] = temps[prev] + (temps[next] - temps[prev]) * (i - prev) / (next - prev);
+      else temps[i] = prev >= 0 ? temps[prev] : temps[next];
     }
+    // 降水概率：null=无数据（不画柱也不标 0%）；真实 0 才标「0%」
+    for (let i = 0; i < n; i++) pops.push(Weather.numOrNull(h.precipitation_probability && h.precipitation_probability[idx + i]));
     const VW = 424, VH = 108, padT = 14, padB = 26;
     const tMin = Math.min(...temps), tMax = Math.max(...temps);
     const span = Math.max(1, tMax - tMin);
@@ -284,6 +335,7 @@
     let bars = '', zeros = '';
     const bw = Math.max(3, VW / n - 4);
     for (let i = 0; i < n; i++) {
+      if (pops[i] === null) continue; // 缺测：不伪造 0% 或降水柱
       if (Math.round(pops[i]) > 0) {
         const ph = Math.max(1.5, (pops[i] / 100) * 12);
         bars += `<rect x="${(x(i) - bw / 2).toFixed(1)}" y="${(VH - padB + 3 - ph).toFixed(1)}" width="${bw.toFixed(1)}" height="${ph.toFixed(1)}" rx="1.5" class="tr-pop"/>`;
@@ -335,16 +387,22 @@
     if (idx < 0) idx = 0;
     const slots = [];
     for (let i = idx; i < Math.min(idx + 8, m.time.length); i++) {
-      slots.push({ p: Number(m.precipitation[i]) || 0, code: Number((m.weather_code || [])[i]) || 0 });
+      const p = Weather.numOrNull(m.precipitation[i]);
+      const code = Weather.numOrNull((m.weather_code || [])[i]);
+      slots.push({ p: p === null ? 0 : p, missing: p === null, code });
     }
     if (!slots.length) { el.innerHTML = ''; return; }
+    if (slots.every(s => s.missing)) {
+      el.innerHTML = '<div class="mm-head"><span class="mm-title">未来2小时降水</span><span class="mm-sum">降水数据暂不可用</span></div>';
+      return;
+    }
     const maxP = Math.max(0.8, ...slots.map(s => s.p));
     // 未来降水的措辞：看第一个降水槽的天气码（70-77/85/86 为雪）
     const isSnowCode = c => (c >= 70 && c <= 77) || c === 85 || c === 86;
     let summary;
     const firstWet = slots.findIndex(s => s.p > 0.05);
     if (firstWet === -1) {
-      summary = '未来 2 小时无雨';
+      summary = slots.some(s => s.missing) ? '部分时段降水数据缺失' : '未来 2 小时无雨';
     } else {
       const word = isSnowCode(slots[firstWet].code) ? '雪' : '雨';
       if (firstWet === 0) {
@@ -358,6 +416,7 @@
     const sproutSVG = '<svg width="10" height="11" viewBox="0 0 10 11" aria-hidden="true"><g transform="translate(5,10)"><path d="M0,0 C0,-2 0,-3 0,-4.2" class="sprout-stem"/><path d="M-0.2,-2.2 C-1.4,-1.9 -2.6,-2.6 -3.1,-4 C-1.7,-4.3 -0.6,-3.5 -0.2,-2.2 Z" class="sprout-leaf"/><path d="M0.2,-3.4 C1.1,-3.6 2,-4.3 2.3,-5.6 C1.1,-5.5 0.4,-4.6 0.2,-3.4 Z" class="sprout-leaf"/></g></svg>';
     const bars = slots.map((s, i) => {
       const t0 = `${i * 15}分钟后`;
+      if (s.missing) return `<i class="mm-slot"><b class="mm-val zero">--</b></i>`; // 缺测 ≠ 0mm
       if (s.p <= 0.05) return `<i class="mm-slot"><b class="mm-val zero">0mm</b><i class="mm-sprout" title="${t0} 无降水">${sproutSVG}</i></i>`; // 无降水槽位长草芽 + 0mm 直给
       const h = Math.max(4, Math.round((s.p / maxP) * 30));
       const snow = isSnowCode(s.code);
@@ -393,7 +452,11 @@
       let i = h.time.indexOf(hourStr);
       if (i < 0) i = h.time.findIndex(x => x >= iso);
       if (i < 0) return null;
-      const s = glowScore(h.cloud_cover_low[i] || 0, (h.cloud_cover_mid || [])[i] || 0, (h.cloud_cover_high || [])[i] || 0);
+      const low = Weather.numOrNull(h.cloud_cover_low[i]);
+      if (low === null) return null; // 低云缺测不得当 0%（会虚高朝晚霞评分）
+      const mid = Weather.numOrNull((h.cloud_cover_mid || [])[i]);
+      const high = Weather.numOrNull((h.cloud_cover_high || [])[i]);
+      const s = glowScore(low, mid === null ? 0 : mid, high === null ? 0 : high);
       return { score: s, label: s >= 75 ? '绝佳' : s >= 55 ? '不错' : s >= 35 ? '一般' : '难见' };
     };
     // 取「下一次」日出/日落（还没到的那次）
@@ -422,22 +485,24 @@
     g.arcTo(2, 62, 2, 2, r); g.arcTo(2, 2, 62, 2, r); g.closePath();
     g.fill(); g.stroke();
     const tv = SkyUnits.num(t);
+    const missing = !Number.isFinite(tv);
     g.font = '700 ' + (Math.abs(tv) >= 100 ? 26 : 34) + 'px "Segoe UI", sans-serif'; // °F 三位数自动缩字
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = isDay ? '#4a3a22' : '#dfe9ff';
-    const label = Math.abs(tv) >= 100 ? String(Math.round(tv)) : Math.round(tv) + '°';
+    const label = missing ? '--' : (Math.abs(tv) >= 100 ? String(Math.round(tv)) : Math.round(tv) + '°');
     g.fillText(label, 32, 33);
     return cv.toDataURL('image/png');
   }
   function updateTrayTemp() {
     const w = state.data && state.data.weather;
     if (!w || !state.settings || state.settings.trayTemp === false) return;
-    const t = Math.round(SkyUnits.num(w.current.temperature_2m));
+    const tv = SkyUnits.num(w.current.temperature_2m);
+    const t = Number.isFinite(tv) ? Math.round(tv) : null;
     const isDay = computeIsDay(w, new Date());
-    const key = t + '|' + (isDay ? 'd' : 'n') + '|' + (SkyUnits.isF() ? 'f' : 'c');
+    const key = (t === null ? '--' : t) + '|' + (isDay ? 'd' : 'n') + '|' + (SkyUnits.isF() ? 'f' : 'c');
     if (key === trayKey) return; // 温度整数与昼夜都没变 → 不重绘不发 IPC
     trayKey = key;
-    try { sky.trayTemp(trayDataURL(t, isDay)); } catch (e) { }
+    try { sky.trayTemp(trayDataURL(t === null ? null : t, isDay)); } catch (e) { }
   }
 
   /* ---------- 天气早晚报（每天 8:00 / 20:00 系统通知，localStorage 按日期去重） ---------- */
@@ -447,10 +512,11 @@
     const d = w.daily;
     const i = slot === 'am' ? 0 : 1; // 早报讲今天，晚报讲明天
     const info = Weather.summarizeDaily(w, i);
-    const pop = Math.max(0, Math.round((d.precipitation_probability_max || [0])[i] || 0));
+    const popRaw = Weather.numOrNull((d.precipitation_probability_max || [])[i]);
+    const pop = popRaw === null ? null : Math.max(0, Math.round(popRaw));
     const title = (slot === 'am' ? '早安 · ' : '晚安 · ') + (state.loc.name || '天气');
-    const body = `${i === 0 ? '今天' : '明天'}${info.text}，${SkyUnits.temp(d.temperature_2m_min[i])}~${SkyUnits.temp(d.temperature_2m_max[i])}` +
-      (pop >= 30 ? `，降水概率 ${pop}%记得带伞` : '');
+    const body = `${i === 0 ? '今天' : '明天'}${info.text}，${SkyUnits.temp(d.temperature_2m_min && d.temperature_2m_min[i])}~${SkyUnits.temp(d.temperature_2m_max && d.temperature_2m_max[i])}` +
+      (pop !== null && pop >= 30 ? `，降水概率 ${pop}%记得带伞` : '');
     return { title, body };
   }
   function checkBrief() {
@@ -468,7 +534,7 @@
   }
 
   // 只读自检钩子（--shot 探针用，不暴露写能力）
-  window.__selftest = { briefText, trayDataURL, computeGlow: () => computeGlow(state.data && state.data.weather, new Date()) };
+  window.__selftest = { briefText, trayDataURL, computeGlow: () => computeGlow(state.data && state.data.weather, new Date()), motionClasses };
 
   function renderDaily() {
     const w = state.data.weather;
@@ -487,11 +553,12 @@
     const weekMin = goodMin.length ? Math.min(...goodMin) : 0;
     const weekMax = goodMax.length ? Math.max(...goodMax) : weekMin + 1;
     const span = Math.max(1, weekMax - weekMin);
+    const hasTemp = goodMin.length > 0 || goodMax.length > 0;
     const mins = [], maxs = [];
     for (let i = 0; i < days; i++) {
       const a = Number(rawMin[i]), b = Number(rawMax[i]);
-      mins[i] = Number.isFinite(a) ? a : weekMin;
-      maxs[i] = Number.isFinite(b) ? b : mins[i];
+      mins[i] = Weather.isNum(rawMin[i]) && Number.isFinite(a) ? a : null;
+      maxs[i] = Weather.isNum(rawMax[i]) && Number.isFinite(b) ? b : mins[i];
     }
     const todayKey = `${state.selDate.getFullYear()}-${pad(state.selDate.getMonth() + 1)}-${pad(state.selDate.getDate())}`;
 
@@ -504,10 +571,11 @@
       const sub = `${date.getMonth() + 1}/${date.getDate()}`;
       const hol = Almanac.holiday(d.time[i]);
       const holTag = hol ? `<i class="ht ${hol.isWork ? 'work' : 'rest'}">${hol.isWork ? '班' : '休'}</i>` : '';
-      const left = (mins[i] - weekMin) / span * 100;
-      const width = Math.max(12, (maxs[i] - mins[i]) / span * 100);
+      const barOk = hasTemp && mins[i] !== null && maxs[i] !== null;
+      const left = barOk ? (mins[i] - weekMin) / span * 100 : 0;
+      const width = barOk ? Math.max(12, (maxs[i] - mins[i]) / span * 100) : 0;
       let nowDot = '';
-      if (i === 0 && w.current && Number.isFinite(Number(w.current.temperature_2m))) {
+      if (i === 0 && barOk && w.current && Weather.isNum(w.current.temperature_2m)) {
         const curT = Number(w.current.temperature_2m);
         const curPct = Math.max(left, Math.min(left + width, (curT - weekMin) / span * 100));
         nowDot = `<b class="d-now-dot" style="left:${curPct.toFixed(1)}%" title="当前温度"></b>`;
@@ -539,7 +607,7 @@
     const lv = $('aqiLevel');
     lv.textContent = aq.level;
     lv.className = 'aqi-level ' + (aq.tone === 'great' ? '' : aq.tone);
-    $('aqiPrimary').innerHTML = aq.aqi <= 50 ? '空气清新，放心呼吸' : `首要污染物 <b>${esc(aq.primary)}</b>`;
+    $('aqiPrimary').innerHTML = aq.aqi <= 50 ? '空气清新，放心呼吸' : (aq.primary ? `首要污染物 <b>${esc(aq.primary)}</b>` : '污染物分项暂不完整');
 
     const piecewise = v => {
       const seg = [[0, 50, 0, 15], [50, 100, 15, 32], [100, 150, 32, 48], [150, 200, 48, 64], [200, 300, 64, 82], [300, 500, 82, 98]];
@@ -595,24 +663,45 @@
     moon: 'modMoon', history: 'modHistory', precipstat: 'modPrecipstat', pressure: 'modPressure',
     cities: 'modCities', radar: 'modRadar', alerts: 'modAlerts', share: 'modShare'
   };
-  /* 动效开关：默认始终播放，系统「减少动态效果」一律不介入。
-     v1.0.28 曾误把默认改成「跟随系统」并让系统偏好自动全静止 → 本机 reduce=true 使雷达整卡不转。
-     用户明确否决（「我让你优化，又没让你减少动态效果」）：现在只有设置里显式选「关闭」才静止。 */
+  /* 动效三档，装饰动画与功能动画分开管理：
+     on     始终播放（默认，不读取系统偏好）
+     system 跟随系统：系统开启「减少动态效果」时只加 motion-reduced（停装饰：光晕/飞鸟/流光/粒子/卡面扫光/雨丝等），
+            雷达帧轮播、地球、进度条、开关等承载信息的功能动画照常（不回到 v1.0.28「雷达整卡静止」的老路）
+     off    全部静止（motion-quiet + motion-off，功能动画一并停） */
+  const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function motionClasses(mode, systemReduce) {
+    if (mode === 'off') return { quiet: true, off: true, reduced: false };
+    if (mode === 'system' && systemReduce) return { quiet: false, off: false, reduced: true };
+    return { quiet: false, off: false, reduced: false };
+  }
   function applyMotion() {
-    const off = !!(state.settings && state.settings.motion === 'off');
-    document.body.classList.toggle('motion-quiet', off);
-    document.body.classList.toggle('motion-off', off);
-    document.body.classList.add('motion-override'); // 系统偏好永不介入（兼容历史 CSS 规则的开关）
-    syncAnimationSuspend(); // 用户显式关闭时，canvas 粒子 / 地球 rAF 也一起停
+    const mode = state.settings && ['on', 'system', 'off'].includes(state.settings.motion) ? state.settings.motion : 'on';
+    const cls = motionClasses(mode, !!(reducedMotionQuery && reducedMotionQuery.matches));
+    document.body.classList.toggle('motion-quiet', cls.quiet);
+    document.body.classList.toggle('motion-off', cls.off);
+    document.body.classList.toggle('motion-reduced', cls.reduced);
+    document.body.classList.remove('motion-override'); // 历史兼容类，不再使用
+    syncAnimationSuspend();
   }
-  // 收起为小窗或全静止档：统一挂起两套逐帧循环（隐藏态 FX/Globe 各自还看 document.hidden）
+  function onReducedMotionChange() {
+    if (state.settings && state.settings.motion === 'system') applyMotion();
+  }
+  if (reducedMotionQuery) {
+    if (reducedMotionQuery.addEventListener) reducedMotionQuery.addEventListener('change', onReducedMotionChange);
+    else if (reducedMotionQuery.addListener) reducedMotionQuery.addListener(onReducedMotionChange);
+    cleanupFns.push(() => {
+      if (reducedMotionQuery.removeEventListener) reducedMotionQuery.removeEventListener('change', onReducedMotionChange);
+      else if (reducedMotionQuery.removeListener) reducedMotionQuery.removeListener(onReducedMotionChange);
+    });
+  }
+  // 收起为小窗或全静止档：统一挂起逐帧循环；system 减动效只停氛围粒子（FX），地球/雷达功能循环保留
   function syncAnimationSuspend() {
-    const idle = document.body.classList.contains('motion-quiet') ||
-      (document.body.classList.contains('docked') && !document.body.classList.contains('expanded'));
-    if (window.FX && FX.setSuspended) FX.setSuspended(idle);
-    if (window.Globe && Globe.setSuspended) Globe.setSuspended(idle);
+    const collapsed = document.body.classList.contains('docked') && !document.body.classList.contains('expanded');
+    const fullStop = document.body.classList.contains('motion-quiet') || collapsed;
+    const ambientStop = fullStop || document.body.classList.contains('motion-reduced');
+    if (window.FX && FX.setSuspended) FX.setSuspended(ambientStop);
+    if (window.Globe && Globe.setSuspended) Globe.setSuspended(fullStop);
   }
-  // 不再监听 matchMedia 变化：系统偏好不该改变本插件的动效（用户口谕）
   function applyModules() {
     const m = (state.settings && state.settings.modules) || {};
     for (const k of MOD_KEYS) {
@@ -804,7 +893,7 @@
     const cNow = SkyUnits.cityNow(w);
     const isDay = computeIsDay(w, cNow);
     const info = Weather.codeInfo(c.weather_code, isDay);
-    $('pillTemp').textContent = Math.round(SkyUnits.num(c.temperature_2m));
+    $('pillTemp').textContent = SkyUnits.tempNum(c.temperature_2m);
     $('pillIcon').innerHTML = Icons.svg(info.icon, 32); // 内置光芒旋转/雨滴下落/云朵浮动动画
 
     // 预警 / 即将降水状态：小窗底边亮起对应流光，副行优先提示关键天气
@@ -817,11 +906,11 @@
       let idx = m.time.indexOf(nowStr);
       if (idx < 0) idx = m.time.findIndex(t => t >= nowStr);
       if (idx >= 0) {
-        const slots = m.precipitation.slice(idx, idx + 8).map(v => Number(v) || 0);
-        const firstWet = slots.findIndex(v => v > 0.05);
+        const slots = m.precipitation.slice(idx, idx + 8).map(v => Weather.numOrNull(v));
+        const firstWet = slots.findIndex(v => v !== null && v > 0.05);
         if (firstWet > 0) rainTip = `☂ 约 ${firstWet * 15} 分钟后有雨`;
         else if (firstWet === 0) {
-          const stop = slots.findIndex((v, i) => i > 0 && v <= 0.05);
+          const stop = slots.findIndex((v, i) => i > 0 && v !== null && v <= 0.05);
           rainTip = stop > 0 ? `☂ 雨约 ${stop * 15} 分钟后停` : '☂ 正在降雨';
         }
       }
@@ -867,7 +956,7 @@
     safeRender('sky', updateSky);
     safeRender('tray', updateTrayTemp);
     safeRender('globe', () => {
-      if (window.Globe) Globe.update(state.loc, d.weather ? d.weather.daily : null);
+      if (window.Globe) Globe.update(state.loc, d.weather ? d.weather.daily : null, d.weather ? d.weather.utc_offset_seconds : null);
     });
   }
 
@@ -1035,7 +1124,7 @@
   function updateTrayInfo() {
     if (!state.data || !state.data.weather || !state.data.weather.current) return;
     const w = state.data.weather, c = w.current;
-    const info = Weather.codeInfo(Number(c.weather_code) || 0, computeIsDay(w, new Date()));
+    const info = Weather.codeInfo(c.weather_code, computeIsDay(w, new Date()));
     const fu = state.fetchedAt || new Date();
     const text = `${SkyUnits.temp(c.temperature_2m)} ${info.text} · ${(state.loc && state.loc.name) || '天气'} · 更新 ${pad(fu.getHours())}:${pad(fu.getMinutes())}`;
     try { sky.trayInfo(text); } catch (e) { }
@@ -1310,11 +1399,14 @@
       }
     });
     // 托盘右键：立即刷新 / 切换城市（窗口可能隐藏，直接后台执行）
-    if (sky.onTrayAction) sky.onTrayAction(a => {
-      if (!a) return;
-      if (a.type === 'refresh') loadWeather(true);
-      else if (a.type === 'switch' && a.id) switchLocation(a.id);
-    });
+    if (sky.onTrayAction) {
+      const off = sky.onTrayAction(a => {
+        if (!a) return;
+        if (a.type === 'refresh') loadWeather(true);
+        else if (a.type === 'switch' && a.id) switchLocation(a.id);
+      });
+      if (typeof off === 'function') cleanupFns.push(off);
+    }
     $('chkTop').addEventListener('change', async e => {
       state.settings = await sky.updateSettings({ alwaysOnTop: e.target.checked });
     });
@@ -1335,9 +1427,10 @@
     $('chkPush').addEventListener('change', async e => {
       state.settings = await sky.updateSettings({ weatherPush: e.target.checked });
     });
-    // 动效模式：system=跟随系统（默认）/ on=始终播放 / off=静止
+    // 动效模式：on=始终播放 / system=跟随系统（只减装饰）/ off=全部静止
     $('motionSelect').addEventListener('change', async e => {
-      state.settings = await sky.updateSettings({ motion: e.target.value === 'off' ? 'off' : 'on' });
+      const v = ['on', 'system', 'off'].includes(e.target.value) ? e.target.value : 'on';
+      state.settings = await sky.updateSettings({ motion: v });
       applyMotion();
     });
     // 显示模块开关：隐藏即 display:none（长模块可关，论坛反馈采纳），默认全部显示
@@ -1375,18 +1468,24 @@
       else if (s.type === 'downloaded') sky.updateInstall();
     });
     $('ubLater').addEventListener('click', dismissUpdateBanner);
-    if (sky.onUpdateState) sky.onUpdateState(onUpdateState);
+    if (sky.onUpdateState) {
+      const off = sky.onUpdateState(onUpdateState);
+      if (typeof off === 'function') cleanupFns.push(off);
+    }
 
     $('prevMonth').addEventListener('click', () => {
+      state.calFollow = false;
       state.calM--; if (state.calM < 1) { state.calM = 12; state.calY--; }
       renderCalendar(); renderLucky();
     });
     $('nextMonth').addEventListener('click', () => {
+      state.calFollow = false;
       state.calM++; if (state.calM > 12) { state.calM = 1; state.calY++; }
       renderCalendar(); renderLucky();
     });
     $('todayBtn').addEventListener('click', () => {
       const now = new Date();
+      state.calFollow = true;
       state.selDate = now;
       state.calY = now.getFullYear(); state.calM = now.getMonth() + 1;
       renderAlmanac();
@@ -1734,7 +1833,7 @@
     $('chkAuto').checked = !!state.settings.autoLaunch;
     $('chkEdgeDock').checked = state.settings.edgeDock !== false;
     $('chkTrayTemp').checked = state.settings.trayTemp !== false;
-    $('motionSelect').value = state.settings.motion === 'off' ? 'off' : 'on';
+    $('motionSelect').value = ['on', 'system', 'off'].includes(state.settings.motion) ? state.settings.motion : 'on';
     applyMotion();
     $('chkBrief').checked = state.settings.brief !== false;
     $('chkPush').checked = state.settings.weatherPush !== false;
@@ -1753,7 +1852,10 @@
 
     // 吸顶温度小窗：状态同步 + 悬停展开/收起
     applyDockState({ docked: !!state.settings.docked, expanded: false });
-    if (sky.onDockState) sky.onDockState(applyDockState);
+    if (sky.onDockState) {
+      const off = sky.onDockState(applyDockState);
+      if (typeof off === 'function') cleanupFns.push(off);
+    }
     document.addEventListener('mouseenter', () => {
       if (document.body.classList.contains('docked')) sky.dockHover(true);
     });
@@ -1778,6 +1880,16 @@
     document.addEventListener('pointerup', endHold);
     document.addEventListener('pointercancel', endHold);
     window.addEventListener('blur', endHold);
+    // 页面退出/重载：统一释放定时器、preload 订阅与各模块 rAF/定时器（绝不残留）
+    window.addEventListener('pagehide', () => {
+      stopUiTimers();
+      clearInterval(state.refreshTimer); state.refreshTimer = null;
+      clearInterval(holdTick); holdTick = 0;
+      for (const fn of cleanupFns.splice(0)) { try { fn(); } catch (e) { } }
+      if (window.Extra && Extra.dispose) Extra.dispose();
+      if (window.Globe && Globe.dispose) Globe.dispose();
+      if (window.FX && FX.dispose) FX.dispose();
+    }, { once: true });
     try {
       const ver = await sky.version();
       $('panelVersion').textContent = 'v' + ver;

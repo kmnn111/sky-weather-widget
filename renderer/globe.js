@@ -70,15 +70,16 @@
       + Math.cos(lat * D) * Math.cos(b.dec * D) * Math.cos(H * D)) / D;
   }
 
-  // 日/月出没时刻（系统时区当天）；h0：太阳 -0.833°，月亮 +0.125°
-  function riseSet(kind, ms, lat, lon) {
+  // 日/月出没时刻；wallMs 为目标城市墙钟帧（UTC getter 读出目标城市当地时分），
+  // altOf 需要真实 UTC 瞬时 → 物理计算时减 offsetSec。h0：太阳 -0.833°，月亮 +0.125°
+  function riseSet(kind, wallMs, lat, lon, offSec) {
     const h0 = kind === 'sun' ? -0.833 : 0.125;
-    const t0 = new Date(ms); t0.setHours(0, 0, 0, 0);
-    const t = t0.getTime(), step = 10 * 60000;
-    let prev = altOf(kind, t, lat, lon) - h0;
+    const off = Number.isFinite(offSec) ? offSec : (typeof offsetSec === 'number' ? offsetSec : 0);
+    const t = Math.floor(wallMs / 86400000) * 86400000, step = 10 * 60000;
+    let prev = altOf(kind, t - off * 1000, lat, lon) - h0;
     const out = { rise: null, set: null };
     for (let i = 1; i <= 144; i++) {
-      const cur = altOf(kind, t + i * step, lat, lon) - h0;
+      const cur = altOf(kind, t + i * step - off * 1000, lat, lon) - h0;
       if (prev < 0 && cur >= 0 && !out.rise) out.rise = t + (i - 1 + (-prev) / (cur - prev)) * step;
       if (prev >= 0 && cur < 0 && !out.set) out.set = t + (i - 1 + prev / (prev - cur)) * step;
       prev = cur;
@@ -163,8 +164,10 @@
   const $ = id => document.getElementById(id);
   let el = {};               // 元素引用
   let loc = null;            // {lat, lon, name}
-  let times = null;          // {sunrise, sunset}  Date | null（来自 Open-Meteo）
-  let moonTimes = null; // 已废弃：月出月落改由 renderPanel 按模拟日动态推算
+  let offsetSec = 0;         // 目标城市 UTC 偏移（秒，来自天气数据 utc_offset_seconds）
+  let dayTimes = [];         // [{ ymd, sr, ss }] 目标城市当地墙钟帧毫秒（权威预报，极昼极夜为 null）
+  let dayTimesVer = 0;
+  let watchdogTimer = 0, panelTimer = 0, labelTimer = 0, io = null, visHandler = null;
   let speed = 1;             // 1=真实，DEMO_SPEED=演示
   let base = Date.now(), epoch = Date.now();
   let suspended = false, onScreen = true, raf = 0;
@@ -176,7 +179,21 @@
 
   const globeNow = () => base + (Date.now() - epoch) * speed;
   const pad = n => String(n).padStart(2, '0');
-  const hhmm = t => t ? pad(new Date(t).getHours()) + ':' + pad(new Date(t).getMinutes()) : '—:—';
+  // 目标城市墙钟帧：把 Open-Meteo 无后缀当地 ISO 当作 UTC 毫秒保存，UTC getter 读出的即目标城市当地时分
+  const wallFromIso = s => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(s || ''));
+    if (!m) return null;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], 0);
+  };
+  const ymdOfWall = wallMs => {
+    const d = new Date(wallMs);
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  };
+  const hhmmWall = t => {
+    if (t == null || !Number.isFinite(t)) return '—:—';
+    const d = new Date(t);
+    return pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+  };
 
   function buildSvg() {
     const svg = document.createElementNS(NS, 'svg');
@@ -576,23 +593,20 @@
   }
 
   /* ================= 信息栏（每 30 秒刷新） ================= */
-  // 取「模拟时刻所在自然日」的日出日落：API 的 times 仅当与模拟同一天才采用（权威值），
-  // 否则按模拟日期天文推算——否则演示自转越过当天后，进度条会永久卡死在端点、不随翻天复位。
-  // 按「模拟日 + 地点 + times 版本」缓存：逐帧渲染下 riseSet 的 144 步扫描不必每帧重来。
+  // 取「模拟时刻所在自然日」的日出日落：优先当日 Open-Meteo 权威值（极昼极夜 null 也是权威）；
+  // 缺当日数据（演示自转跨出 7 天/降级）才按目标城市墙钟帧 + 偏移做天文推算。
   let riseCache = { key: '', sr: null, ss: null };
   function dayRiseSet(ms) {
-    const d = new Date(ms);
-    const key = d.getFullYear() + '/' + d.getMonth() + '/' + d.getDate()
-      + '|' + loc.lat + ',' + loc.lon
-      + '|' + (times && times.sunrise ? times.sunrise.getTime() : 0);
+    const wall = ms + offsetSec * 1000;
+    const ymd = ymdOfWall(wall);
+    const key = ymd + '|' + loc.lat + ',' + loc.lon + '|' + offsetSec + '|' + dayTimesVer;
     if (riseCache.key === key) return riseCache;
-    const rs = riseSet('sun', ms, loc.lat, loc.lon);
-    let sr = rs.rise || null, ss = rs.set || null;
-    if (times && times.sunrise && times.sunset) {
-      const a = new Date(times.sunrise.getTime());
-      if (a.getFullYear() === d.getFullYear() && a.getMonth() === d.getMonth() && a.getDate() === d.getDate()) {
-        sr = times.sunrise.getTime(); ss = times.sunset.getTime();
-      }
+    const entry = dayTimes.find(x => x.ymd === ymd);
+    let sr = null, ss = null;
+    if (entry) { sr = entry.sr; ss = entry.ss; }
+    else {
+      const rs = riseSet('sun', wall, loc.lat, loc.lon, offsetSec);
+      sr = rs.rise; ss = rs.set;
     }
     riseCache = { key, sr, ss };
     return riseCache;
@@ -601,46 +615,62 @@
   function renderPanel() {
     if (!loc) return;
     const ms = globeNow();
-    const now = new Date(ms);
+    const wall = ms + offsetSec * 1000;
+    const wallDate = new Date(wall);
     const lat = loc.lat, lon = loc.lon;
     const { sr, ss } = dayRiseSet(ms);
-    const mt = riseSet('moon', ms, lat, lon);
-    el.sunrise.textContent = hhmm(sr);
-    el.sunset.textContent = hhmm(ss);
-    el.moonrise.textContent = hhmm(mt.rise);
-    el.moonset.textContent = hhmm(mt.set);
-
-    if (sr && ss) {
+    const mt = riseSet('moon', wall, lat, lon, offsetSec);
+    el.sunrise.textContent = hhmmWall(sr);
+    el.sunset.textContent = hhmmWall(ss);
+    el.moonrise.textContent = hhmmWall(mt.rise);
+    el.moonset.textContent = hhmmWall(mt.set);
+    if (sr != null && ss != null && ss > sr) {
       const len = ss - sr;
       const hh = Math.floor(len / 3600000), mm = Math.round((len % 3600000) / 60000);
       el.daylen.textContent = `昼长 ${hh} 小时 ${pad(mm)} 分`;
-      el.noon.textContent = '正午 ' + hhmm(new Date((sr + ss) / 2));
+      el.noon.textContent = '正午 ' + hhmmWall((sr + ss) / 2);
+    } else {
+      // 极昼/极夜/换城后无日出数据：旧值必须清空，不能残留上一城市/上一日的昼长
+      el.daylen.textContent = '昼长 —';
+      el.noon.textContent = '正午 —:—';
     }
     updateBar();
-
     const sunAlt = altOf('sun', ms, lat, lon);
-    const h = now.getHours();
+    const h = wallDate.getUTCHours();
     el.state.textContent = sunAlt > 0 ? (h < 12 ? '白天 · 上午' : '白天 · 下午') : '夜间';
-    const toDusk = ss && ms < ss ? ss - ms : null;
-    const toDawn = (!toDusk && sr) ? (sr + 86400000 - ms) : null;
+    // 下一事件倒计时：日出前→距日出；日出后→距日落；日落后→明日日出（优先明日预报，缺则天文推算）
+    let nextAt = null, label = '';
+    if (sr != null && wall < sr) { nextAt = sr; label = '距日出'; }
+    else if (ss != null && wall < ss) { nextAt = ss; label = '距日落'; }
+    else {
+      const nd = dayTimes.find(x => x.ymd > ymdOfWall(wall));
+      let nsr = nd ? nd.sr : null;
+      if (nsr == null && !nd) {
+        const rs2 = riseSet('sun', wall + 86400000, lat, lon, offsetSec);
+        nsr = rs2.rise;
+      }
+      if (nsr != null && nsr > wall) { nextAt = nsr; label = '距日出'; }
+    }
     const fmt = m => {
       const t = Math.max(0, Math.round(m / 60000));
       return t >= 60 ? `${Math.floor(t / 60)} 小时 ${pad(t % 60)} 分` : `${t} 分`;
     };
-    el.countdown.textContent = toDusk != null ? `距日落 ${fmt(toDusk)}` : (toDawn != null ? `距日出 ${fmt(toDawn)}` : '');
+    el.countdown.textContent = nextAt != null ? `${label} ${fmt(nextAt - wall)}` : '';
   }
 
   /* ================= 昼夜进度条（逐帧更新，供拖动 scrub） ================= */
   // 逐帧更新但只在值变化时写 DOM：真实自转静止时零写入，避免无谓样式重算
   function updateBar() {
     const ms = globeNow();
-    const now = new Date(ms);
+    const wall = ms + offsetSec * 1000;
+    const wallDate = new Date(wall);
     const { sr, ss } = dayRiseSet(ms);
-    const endA = '日出 ' + hhmm(sr), endB = '日落 ' + hhmm(ss);
+    const endA = '日出 ' + hhmmWall(sr), endB = '日落 ' + hhmmWall(ss);
     if (el.endA.textContent !== endA) el.endA.textContent = endA;
     if (el.endB.textContent !== endB) el.endB.textContent = endB;
-    if (sr && ss) {
-      const pct = Math.min(1, Math.max(0, (ms - sr) / (ss - sr)));
+    const hasDay = sr != null && ss != null && ss > sr;
+    if (hasDay) {
+      const pct = Math.min(1, Math.max(0, (wall - sr) / (ss - sr)));
       const pc = (pct * 100).toFixed(1);
       const w = pc + '%';
       if (el.fill.style.width !== w) el.fill.style.width = w;
@@ -649,25 +679,31 @@
       // 「现在」标签中心钳在 8%~92%：贴近端点时文字不溢出卡片被截断（圆点仍精确跟随）
       const lw = Math.min(92, Math.max(8, pct * 100)).toFixed(1) + '%';
       if (el.nowLab.style.left !== lw) el.nowLab.style.left = lw;
-      const lab = `现在 ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-      if (el.nowLab.textContent !== lab) el.nowLab.textContent = lab;
+    } else {
+      // 极昼/极夜/无日出数据：清空旧进度，避免残留上一城市/上一日的满条
+      if (el.fill.style.width !== '0%') el.fill.style.width = '0%';
+      const dot = 'calc(0% - 9px)';
+      if (el.nowDot.style.left !== dot) el.nowDot.style.left = dot;
+      if (el.nowLab.style.left !== '8%') el.nowLab.style.left = '8%';
     }
+    const lab = `现在 ${pad(wallDate.getUTCHours())}:${pad(wallDate.getUTCMinutes())}`;
+    if (el.nowLab.textContent !== lab) el.nowLab.textContent = lab;
     return { sr, ss };
   }
 
-  // 进度条 scrub：把指针位置映射为日出→日落之间的模拟时刻
+  // 进度条 scrub：把指针位置映射为日出→日落之间的模拟时刻（墙钟帧 → 真实 UTC 瞬时）
   function scrubTo(clientX) {
     const wrap = $('gBarWrap');
     if (!wrap || !wrap.getBoundingClientRect) return;
     const r = wrap.getBoundingClientRect();
     if (!r.width) return;
     const { sr, ss } = updateBar();
-    if (!sr || !ss) return;
+    if (sr == null || ss == null || ss <= sr) return;
     const pct = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-    base = sr + pct * (ss - sr); epoch = Date.now();
+    const wallTarget = sr + pct * (ss - sr);
+    base = wallTarget - offsetSec * 1000; epoch = Date.now();
     frameDirty = true;   // 用户输入的脏帧必画（不被任何暂停判定吃掉）
   }
-
   // 切换自转模式。切回「真实自转」= 一键复位：
   // 时间回到真实当前时刻、进度条归位、球体视角回到定位点居中（取消拖拽旋转）。
   function setMode(real) {
@@ -865,39 +901,65 @@
 
     // 离屏暂停
     if (window.IntersectionObserver) {
-      new IntersectionObserver(en => { onScreen = en[0].isIntersecting; }, { threshold: 0 })
-        .observe($('gStage'));
+      io = new IntersectionObserver(en => { onScreen = en[0].isIntersecting; }, { threshold: 0 });
+      io.observe($('gStage'));
     }
 
     // 可见性看门狗：吸顶收起是 visibility:hidden（IntersectionObserver 不报离屏），
     // IPC/类名状态偶发失真也会把「空闲动画」整块冻住（用户实测球体时好时坏的元凶之一）。
     // 每 2 秒按真实几何+计算样式复核一次并纠偏自愈；拖拽则由 loop 的「脏帧必画」兜底。
-    setInterval(() => {
-      const st = $('gStage');
-      if (!st || !st.getBoundingClientRect) return;
-      const r = st.getBoundingClientRect();
-      const vis = r.width > 0 && r.bottom > 0 && r.top < (window.innerHeight || 800)
-        && getComputedStyle(st).visibility !== 'hidden';
-      if (vis !== onScreen) onScreen = vis;
-      if (vis && suspended) suspended = false;   // 明明可见却被误暂停 → 自愈恢复
-    }, 2000);
-
-    setInterval(renderPanel, 30000);
-    setInterval(updateLabelColors, 120000);
-    if (!raf) raf = requestAnimationFrame(loop);
+    const startTimers = () => {
+      if (!watchdogTimer) watchdogTimer = setInterval(() => {
+        if (document.hidden) return;
+        const st = $('gStage');
+        if (!st || !st.getBoundingClientRect) return;
+        const r = st.getBoundingClientRect();
+        const vis = r.width > 0 && r.bottom > 0 && r.top < (window.innerHeight || 800)
+          && getComputedStyle(st).visibility !== 'hidden';
+        if (vis !== onScreen) onScreen = vis;
+        if (vis && suspended) suspended = false;   // 明明可见却被误暂停 → 自愈恢复
+      }, 2000);
+      if (!panelTimer) panelTimer = setInterval(() => { if (!document.hidden) renderPanel(); }, 30000);
+      if (!labelTimer) labelTimer = setInterval(() => { if (!document.hidden) updateLabelColors(); }, 120000);
+    };
+    const stopTimers = () => {
+      if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = 0; }
+      if (panelTimer) { clearInterval(panelTimer); panelTimer = 0; }
+      if (labelTimer) { clearInterval(labelTimer); labelTimer = 0; }
+    };
+    // 隐藏到托盘：停三支定时器 + 取消 rAF；重新显示：恢复定时器并请求一帧（不残留后台定时器）
+    visHandler = () => {
+      if (document.hidden) {
+        stopTimers(); release();
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      } else {
+        startTimers(); frameDirty = true;
+        if (!raf) raf = requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener('visibilitychange', visHandler);
+    startTimers();
+    if (!document.hidden && !raf) raf = requestAnimationFrame(loop);
   }
 
-  function update(newLoc, daily) {
+  function update(newLoc, daily, utcOffsetSeconds) {
     if (!newLoc) return;
     const posChanged = !loc || loc.lat !== newLoc.lat || loc.lon !== newLoc.lon;
     loc = newLoc;
-    if (daily && daily.sunrise && daily.sunrise[0]) {
-      times = {
-        sunrise: new Date(daily.sunrise[0]),
-        sunset: new Date(daily.sunset[0])
-      };
+    // 目标城市 UTC 偏移：决定墙钟日期/时间/倒计时与进度条（物理太阳位置仍用真实 UTC 瞬时）
+    const off = Number(utcOffsetSeconds);
+    offsetSec = (utcOffsetSeconds !== null && utcOffsetSeconds !== undefined && utcOffsetSeconds !== '' && Number.isFinite(off)) ? off : 0;
+    // 每次刷新整体重建（不做「缺日出就沿用旧值」）：极昼极夜 null 是权威、换城不得串上一城时间
+    dayTimes = [];
+    if (daily && Array.isArray(daily.time)) {
+      for (let i = 0; i < daily.time.length; i++) {
+        const sr = wallFromIso(daily.sunrise && daily.sunrise[i]);
+        const ss = wallFromIso(daily.sunset && daily.sunset[i]);
+        dayTimes.push({ ymd: String(daily.time[i]), sr, ss });
+      }
     }
-    moonTimes = null;
+    dayTimesVer++;
+    riseCache = { key: '', sr: null, ss: null };
     if (posChanged && el.marker) {
       view.lat = newLoc.lat; view.lon = newLoc.lon;   // 换地点 → 相机回到定位点居中
       renderStatic();
@@ -909,11 +971,22 @@
 
   function setSuspended(v) { suspended = !!v; }
 
+  function dispose() {
+    clearInterval(watchdogTimer); watchdogTimer = 0;
+    clearInterval(panelTimer); panelTimer = 0;
+    clearInterval(labelTimer); labelTimer = 0;
+    if (visHandler) { document.removeEventListener('visibilitychange', visHandler); visHandler = null; }
+    if (io) { try { io.disconnect(); } catch (e) { } io = null; }
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    clearTimeout(glintTimer); glintTimer = 0;
+  }
+
   window.Globe = {
-    init, update, setSuspended, setMode,
+    init, update, setSuspended, setMode, dispose,
     _astro: { sunEq, moonEq, altOf, riseSet, moonIllum },
     _debug: {
       termGeom, perpBasis, globeNow,
+      getOffset: () => offsetSec,
       getView: () => ({ lat: view.lat, lon: view.lon }),
       getSpeed: () => speed,
       setSimTime: t => { base = t; epoch = Date.now(); },

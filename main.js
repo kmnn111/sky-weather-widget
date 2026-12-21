@@ -8,7 +8,7 @@ const path = require('path');
 const fs = require('fs');
 
 // --shot / --shot-globe 截图调试用独立 userData：不与正在运行的正式实例抢单实例锁
-const SHOT_MODE = process.argv.includes('--shot') || process.argv.includes('--shot-globe') || process.argv.includes('--shot-update') || process.argv.includes('--shot-dock');
+const SHOT_MODE = process.argv.includes('--shot') || process.argv.includes('--shot-globe') || process.argv.includes('--shot-update') || process.argv.includes('--shot-dock') || process.argv.includes('--shot-security');
 if (SHOT_MODE) {
   try { app.setPath('userData', app.getPath('userData') + '-shot'); } catch (e) { }
 }
@@ -16,7 +16,17 @@ if (SHOT_MODE) {
 // 网络抓取（网络层故障自动重试）/ 地名解析 / 地点搜索（Nominatim + Open-Meteo 双源兜底）
 const { got, clean, parseNominatim, searchPlaces, rankPlaces, locateByIp, reverseGeo, friendlyNetError } = require('./geo.js');
 // 外链白名单（数据卡 → 网页详情跳转）
-const { isAllowedExtUrl } = require('./ext-guard.js');
+const { openExternalSafely } = require('./ext-guard.js');
+// 主进程安全/稳定性纯逻辑（可被 tests/unit 直接单测）
+const {
+  isTrustedSender, createRateLimiter, validateWeatherQuery, validateReverseQuery,
+  validateUpdateUrl, isPngDataUrl, validCoord
+} = require('./lib/ipc-guard.js');
+const { createKeyedInflight } = require('./lib/inflight.js');
+const { createLastGood } = require('./lib/last-good.js');
+const { dockTarget, computeDockRestore } = require('./lib/dock-geom.js');
+const { archiveRanges } = require('./lib/time-utils.js');
+const { parsePublisherNames, installSignatureEnforcement } = require('./lib/ota-guard.js');
 
 /* ---------------- 设置持久化 ---------------- */
 let win = null;
@@ -33,13 +43,14 @@ let settings = {
   edgeDock: true,       // 顶部吸附：拖到屏幕顶端自动收起为温度小窗
   docked: false,        // 当前是否处于吸顶收起状态
   dockX: null,          // 吸顶小窗的 x 位置记忆
+  dockDisplayId: null,  // 吸顶所在显示器 id（多屏/负坐标恢复用）
+  dockRelX: null,       // 小窗在显示器可用宽度内的相对位置（DPI/分辨率变化不变形）
   trayTemp: true,       // 托盘温度图标：托盘图标实时显示当前温度
   brief: true,          // 天气早晚报：8:00 / 20:00 系统通知播报当天概况
   weatherPush: true,    // 官方预警 / 天气突变主动推送（去重 + 仅升级触发）
   windUnit: 'level',    // 风速单位：level 蒲福级 / kmh / ms
   unit: 'c',            // 温度单位：c 摄氏 / f 华氏
-  motion: 'on'          // 动效默认始终播放（v1.0.28 曾误设 system → 本机系统减动效让雷达整卡静止）；
-                        // system=跟随系统（只关装饰）/ off=全部静止，用户显式选择优先
+  motion: 'on'          // on=始终播放（默认，不受系统偏好影响）/ system=跟随系统（仅减装饰动画，保留功能动画）/ off=全部静止
 };
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
@@ -53,7 +64,10 @@ function loadSettings() {
     // 绝不能静默当「首次运行」并用默认值全量覆盖，否则用户的地点/设置不可恢复地丢失。
     try {
       if (fs.existsSync(f)) fs.copyFileSync(f, f + '.broken');
-      if (fs.existsSync(f + '.bak')) Object.assign(settings, JSON.parse(fs.readFileSync(f + '.bak', 'utf8')));
+      if (fs.existsSync(f + '.bak')) {
+        const bak = JSON.parse(fs.readFileSync(f + '.bak', 'utf8'));
+        if (bak && typeof bak === 'object' && !Array.isArray(bak)) Object.assign(settings, bak);
+      }
     } catch (e2) { /* 备份也坏：保留默认值，但 .broken 现场仍在 */ }
   }
   // v1.0.11 一次性自愈：旧版存在「顶部吸附」被误关导致小窗丢失的反馈，重新启用一次；
@@ -64,9 +78,9 @@ function loadSettings() {
     persist();
   }
   migrateLocations();
-  // v1.0.28 热修：曾误把动效默认设成「跟随系统」，本机系统减动效让雷达整卡静止。
-  // 用户明确否决自动减少动效 → 旧落盘的 system 一次性归位为始终播放（写回后不再触发）。
-  if (settings.motion === 'system') { settings.motion = 'on'; persist(); }
+  // v1.1.3：恢复「跟随系统」选项，但只减装饰动画（CSS motion-reduced / FX 粒子），
+  // 雷达帧轮播、地球、进度条等功能动画不受影响；用户显式选 system 才生效。
+  if (!['on', 'system', 'off'].includes(settings.motion)) settings.motion = 'on';
 }
 function persist(patch = {}) {
   Object.assign(settings, patch);
@@ -109,7 +123,10 @@ function migrateLocations() {
    逐时/分钟级/UV/花粉等国内无免密钥源的字段仍由 Open-Meteo 提供；
    国内源失败自动整体降级 Open-Meteo（返回结构里 sources 如实标注各段来源）。 */
 const cnSrc = require('./cn-source.js');
-let lastGoodWeather = null; // 全源失败时续用上一份好数据（带 stale 标记），避免界面整屏空白
+// 全源失败时续用「同一地点」上一份好数据（带 stale 标记），避免界面整屏空白；
+// 必须按地点分桶：否则 A 城失败会拿 B 城旧数据顶在 A 城标题下（跨城串数据）。
+const lastGoodWeather = createLastGood(16); // coordKey -> result
+function goodWeatherKey(lat, lon) { return `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`; }
 /* OM 天气整体不可用时的最小同构骨架：国内源实况/7 天仍可单独出图。
    逐时/分钟级等国内无源字段留空数组（渲染层逐模块隔离，只留空那一块，不再整屏停摆）。 */
 function cnFallbackWeather(cn) {
@@ -161,7 +178,8 @@ async function fetchWeather(lat, lon, name, code) {
   // 所有源都失败：绝不能返回「成功形状 + weather:null」（UI 会整屏空掉）。
   // 有上一份好数据就带 stale 标记续用并保持原始 fetchedAt；首次启动则明确报错，交给失败退避。
   if (!w) {
-    if (lastGoodWeather) return Object.assign({}, lastGoodWeather, { stale: true });
+    const prev = lastGoodWeather.get(goodWeatherKey(lat, lon));
+    if (prev) return Object.assign({}, prev, { stale: true });
     throw new Error('天气数据源均不可用，请稍后重试');
   }
   const sources = cnSrc.mergeCn(w, q, cn);
@@ -173,7 +191,7 @@ async function fetchWeather(lat, lon, name, code) {
     if (!omPair[1]) sources.air = cn && cn.air ? 'itboy 聚合（仅 PM）' : '暂不可用';
   }
   const result = { weather: w, air: q, fetchedAt: Date.now(), sources, cnAlerts: cn ? cn.alerts : [], cnZs: cn ? cn.zs : null };
-  lastGoodWeather = result;
+  lastGoodWeather.set(goodWeatherKey(lat, lon), result);
   return result;
 }
 
@@ -185,15 +203,14 @@ async function fetchArchive(lat, lon) {
   const hit = archiveCache.get(key);
   if (hit && Date.now() - hit.ts < 24 * 3600 * 1000 && hit.data) return hit.data;
   const now = new Date();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const y = now.getFullYear();
-  const iso = d => d.toISOString().slice(0, 10);
+  // 按本地日历日做加减（修复：旧实现用 864e5 固定毫秒与 toISOString UTC 日期，
+  // 跨时区/跨午夜/DST 会偏一天，2/29 还会生成非闰年非法 end_date）。
+  const ranges = archiveRanges(now);
   const histUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
-    `&start_date=${y - 10}-${mm}-${dd}&end_date=${y - 1}-${mm}-${dd}` +
+    `&start_date=${ranges.hist.start}&end_date=${ranges.hist.end}` +
     `&daily=temperature_2m_mean&timezone=auto`;
   const recentUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
-    `&start_date=${iso(new Date(now.getTime() - 35 * 864e5))}&end_date=${iso(new Date(now.getTime() - 6 * 864e5))}` +
+    `&start_date=${ranges.recent.start}&end_date=${ranges.recent.end}` +
     `&daily=precipitation_sum&timezone=auto`;
   const [hist, recent] = await Promise.all([got(histUrl, 20000), got(recentUrl, 20000).catch(() => null)]);
   const data = { hist, recent, fetchedAt: Date.now() };
@@ -347,7 +364,12 @@ function glueWallpaper() {
   return visBest || hidBest;
 }
 function glueTick() {
-  const A = glueInit(); if (!A || !win || win.isDestroyed()) return;
+  if (!glueTimer) return;
+  if (!win || win.isDestroyed()) { setGlue(false); return; }
+  // 隐藏到托盘由 win.hide 事件显式停表；这里不按 isVisible 提前返回——
+  // 「显示桌面」手势期间系统可能把窗口标成不可见，但小窗仍需贴回壁纸层上沿（实测 dWall 回归）。
+  if (!settings.docked || settings.alwaysOnTop) return;
+  const A = glueInit(); if (!A) return;
   const W = glueWallpaper(); if (!W) return; // 找不到壁纸层（异形系统）→ 退回自然 z 序，不硬抬
   const wallUp = A.isVisible(W);
   // 常态下交互放行（聚焦/展开允许自然置前，v1.0.24 手感）；壁纸可见=桌面态必须钉住（#70）
@@ -362,8 +384,10 @@ function glueTick() {
   }
 }
 function setGlue(on) {
+  on = !!on && !!win && !win.isDestroyed() && settings.docked && !settings.alwaysOnTop;
   if (on) {
-    if (!glueTimer) glueTimer = setInterval(glueTick, 100);
+    // 200ms 轮询（原 100ms）：层级贴合仍跟手，枚举开销减半；异常自愈
+    if (!glueTimer) glueTimer = setInterval(glueTick, 200);
     glueTick();
   } else if (glueTimer) {
     clearInterval(glueTimer); glueTimer = null;
@@ -418,18 +442,24 @@ function ensureHoverPoll() {
   }, 260);
 }
 function stopHoverPoll() { clearInterval(hoverPoll); hoverPoll = null; if (dockTimer) { clearTimeout(dockTimer); dockTimer = null; } }
+// 吸顶位置记忆：绝对 dockX（兼容旧版/负坐标）+ 显示器 id + 相对位置（DPI/分辨率变化后仍能还原）
+function rememberDockTarget(t) {
+  if (!t) return;
+  if (settings.dockX !== t.pillX || settings.dockDisplayId !== t.displayId || settings.dockRelX !== t.relX) {
+    persist({ dockX: t.pillX, dockDisplayId: t.displayId, dockRelX: t.relX });
+  }
+}
 function dockWindow() {
   if (!win || win.isDestroyed()) return;
   const b = win.getBounds();
-  const wa = screen.getDisplayMatching(b).workArea;
-  // 只移动、不改尺寸（一律按基准尺寸算，异常宽度不会被带进吸附位）：小窗 x 为中心记忆位
-  const px = clamp(Math.round(b.x + baseSize.w / 2 - PILL_W / 2), wa.x, wa.x + wa.width - PILL_W);
+  // 以「小窗中心所在显示器」为准（多屏/负坐标/不同 DPI 不会夹回主屏）
+  const target = dockTarget({ bounds: b, displays: screen.getAllDisplays(), primary: screen.getPrimaryDisplay(), baseW: baseSize.w });
   if (dockTimer) { clearTimeout(dockTimer); dockTimer = null; }
   dockExpanded = false;
   hoverArmed = false; // 刚放下不展开，等光标离开后再进入才展开
-  settings.docked = true; settings.dockX = px;
-  persist({ docked: true, dockX: px });
-  setBoundsSafe({ x: px - Math.round((baseSize.w - PILL_W) / 2), y: wa.y, width: baseSize.w, height: baseSize.h });
+  settings.docked = true;
+  persist({ docked: true, dockX: target.pillX, dockDisplayId: target.displayId, dockRelX: target.relX });
+  setBoundsSafe({ x: target.x, y: target.y, width: baseSize.w, height: baseSize.h });
   setShapePill();
   applyTopmost(); // 吸顶小窗恒 topmost：「显示桌面」壁纸跃升盖不住（#70）
   sendDockState();
@@ -463,11 +493,9 @@ function collapseDock() {
     if (!win || win.isDestroyed() || !settings.docked || dockExpanded) return;
     // 小窗按大窗平移后的位置对位：x 跟随大窗中心、y 贴回顶边（吸顶归位），并固化位置记忆
     const b = win.getBounds();
-    const wa = screen.getDisplayMatching(b).workArea;
-    const px = clamp(Math.round(b.x + baseSize.w / 2 - PILL_W / 2), wa.x, wa.x + wa.width - PILL_W);
-    const nx = px - Math.round((baseSize.w - PILL_W) / 2);
-    if (nx !== b.x || b.y !== wa.y) setBoundsSafe({ x: nx, y: wa.y, width: baseSize.w, height: baseSize.h });
-    if (px !== settings.dockX) { settings.dockX = px; persist({ dockX: px }); }
+    const target = dockTarget({ bounds: b, displays: screen.getAllDisplays(), primary: screen.getPrimaryDisplay(), baseW: baseSize.w });
+    if (target.x !== b.x || target.y !== b.y) setBoundsSafe({ x: target.x, y: target.y, width: baseSize.w, height: baseSize.h });
+    rememberDockTarget(target);
     setShapePill();
   }, 260);
   ensureHoverPoll();
@@ -495,7 +523,17 @@ function checkSnap() {
 
 /* ---------------- IPC ---------------- */
 function registerIpc() {
-  ipcMain.handle('settings:get', () => settings);
+  // 所有 IPC 统一信任边界：只接受本应用主窗主 frame（file://.../renderer/index.html）
+  const trusted = e => isTrustedSender(e, win);
+  const limiter = createRateLimiter();
+  const allow = (e, key, max, winMs) => trusted(e) && limiter.allow(key, max, winMs || 60000);
+  const coordOk = (la, lo) => validCoord(la, lo);
+  let dragBase = null, pngSaving = false;
+
+  ipcMain.handle('settings:get', (e) => {
+    if (!allow(e, 'settings:get', 300)) return null;
+    return settings;
+  });
   // 设置写入白名单：渲染层只允许改这几个键（防任意键注入/原型污染/updateUrl 被劫持到恶意更新源）
   const SETTINGS_KEYS = new Set(['locations', 'activeId', 'autoLocate', 'refreshMinutes', 'alwaysOnTop', 'autoLaunch', 'unit', 'windUnit', 'edgeDock', 'updateUrl', 'trayTemp', 'brief', 'weatherPush', 'modules', 'modulesOrder', 'cities', 'alerts', 'motion']);
   const MODULE_KEYS = new Set(['globe', 'hourly', 'daily', 'aqi', 'life', 'almanac',
@@ -503,23 +541,18 @@ function registerIpc() {
     'moon', 'history', 'precipstat', 'pressure', 'cities', 'radar', 'alerts', 'share']);
   const MODULE_ORDER = new Set(['globe', 'hourly', 'daily', 'duo', 'real', 'life4', 'climate', 'play', 'almanac']);
   const DEFAULT_ORDER = ['globe', 'hourly', 'daily', 'duo', 'real', 'life4', 'climate', 'play', 'almanac'];
-  ipcMain.handle('settings:update', (_e, patch) => {
+  ipcMain.handle('settings:update', (e, patch) => {
+    if (!allow(e, 'settings:update', 300)) return null;
     const safe = {};
-    if (patch && typeof patch === 'object') {
+    if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
       for (const k of Object.keys(patch)) {
         if (!SETTINGS_KEYS.has(k)) continue;
         const v = patch[k];
         if (k === 'updateUrl') {
-          const u = String(v == null ? '' : v).trim().slice(0, 500);
-          if (!u) { safe.updateUrl = ''; continue; }
-          let parsed = null;
-          try { parsed = new URL(u); } catch (e) { /* 非法 URL */ }
           // 更新源决定安装包与 sha512：只收 https；本地调试源放行明文 localhost。
-          // 同时拒绝 userinfo（防 https://evil@good.com 之类解析差异）。
-          const local = parsed && /^(127\.0\.0\.1|localhost|\[::1\])$/i.test(parsed.hostname);
-          if (!parsed || parsed.username || parsed.password ||
-              (parsed.protocol !== 'https:' && !(local && parsed.protocol === 'http:'))) continue;
-          safe.updateUrl = parsed.href.replace(/\/+$/, '');
+          // 同时拒绝 userinfo / 反斜杠 / 控制字符（防解析差异与恶意源注入）。
+          const u = validateUpdateUrl(v, { allowLocalHttp: true });
+          if (u !== null) safe.updateUrl = u;
         } else if (k === 'unit') {
           if (v === 'c' || v === 'f') safe.unit = v;      // 字符串键必须显式分支，否则静默丢弃
         } else if (k === 'windUnit') {
@@ -528,7 +561,7 @@ function registerIpc() {
           const n = Number(v);
           if (Number.isFinite(n) && n >= 1 && n <= 1440) safe.refreshMinutes = n;
         } else if (k === 'locations') {
-          // 地点数组：逐项白名单 + 数值化 + 上限，别把任意大对象原样落盘（照 cities/alerts 的清洗范式）
+          // 地点数组：逐项白名单 + 数值化 + 坐标范围 + 上限，别把任意大对象原样落盘
           if (Array.isArray(v)) {
             safe.locations = v.slice(0, 30).map((l, i) => ({
               id: String((l && l.id) || 'loc_' + i).slice(0, 80),
@@ -539,9 +572,9 @@ function registerIpc() {
               display: String((l && l.display) || '').slice(0, 160),
               type: String((l && l.type) || '').slice(0, 40),
               code: String((l && l.code) || '').slice(0, 40),
-              lat: Number(l && l.lat), lon: Number(l && l.lon),
+              lat: l && l.lat, lon: l && l.lon,
               auto: !!(l && l.auto)
-            })).filter(l => Number.isFinite(l.lat) && Number.isFinite(l.lon));
+            })).filter(l => coordOk(l.lat, l.lon));
           }
         } else if (k === 'activeId') {
           safe.activeId = v == null ? null : String(v).slice(0, 80);
@@ -572,27 +605,32 @@ function registerIpc() {
             safe.cities = v.slice(0, 12).map((c, i) => ({
               id: String(c && c.id || 'c' + i).slice(0, 40),
               name: String(c && c.name || '').slice(0, 40),
-              lat: Number(c && c.lat), lon: Number(c && c.lon),
+              lat: c && c.lat, lon: c && c.lon,
               parent: String(c && c.parent || '').slice(0, 60)
-            })).filter(c => c.name && Number.isFinite(c.lat) && Number.isFinite(c.lon));
+            })).filter(c => c.name && coordOk(c.lat, c.lon));
           }
         } else if (k === 'alerts') {
-          // 自定义提醒规则：数组白名单（type 枚举 + 阈值数值化，上限 24 条）
+          // 自定义提醒规则：数组白名单（type 枚举 + 阈值必须为有限数值，上限 24 条）
           const TYPES = new Set(['rain', 'tempAbove', 'tempBelow', 'uv', 'wind', 'cold']);
           if (Array.isArray(v)) {
-            safe.alerts = v.slice(0, 24).map((a2, i) => ({
-              id: String(a2 && a2.id || 'a' + i).slice(0, 40),
-              type: TYPES.has(a2 && a2.type) ? a2.type : 'rain',
-              threshold: Number(a2 && a2.threshold),
-              lead: Number(a2 && a2.lead) || 0,
-              enabled: a2 ? a2.enabled !== false : true,
-              label: String(a2 && a2.label || '').slice(0, 60)
-            }));
+            safe.alerts = v.slice(0, 24).map((a2, i) => {
+              const threshold = Number(a2 && a2.threshold);
+              if (!Number.isFinite(threshold)) return null;
+              const lead = Number(a2 && a2.lead);
+              return {
+                id: String(a2 && a2.id || 'a' + i).slice(0, 40),
+                type: TYPES.has(a2 && a2.type) ? a2.type : 'rain',
+                threshold,
+                lead: Number.isFinite(lead) ? Math.min(1440, Math.max(0, lead)) : 0,
+                enabled: a2 ? a2.enabled !== false : true,
+                label: String(a2 && a2.label || '').slice(0, 60)
+              };
+            }).filter(Boolean);
           }
         } else if (k === 'motion') {
-          // 动效模式：枚举白名单（字符串键必须显式分支，否则被 typeof boolean 分支静默丢弃）
-          if (v === 'on' || v === 'off') safe.motion = v; // system 档已废弃：自动减少动效被用户否决
-        } else if (typeof v === 'boolean' || k === 'autoLocate') {
+          // 动效模式枚举：on=始终播放 / system=跟随系统（只减装饰）/ off=全静止
+          if (v === 'on' || v === 'system' || v === 'off') safe.motion = v;
+        } else if (typeof v === 'boolean') {
           safe[k] = v;
         }
       }
@@ -616,20 +654,21 @@ function registerIpc() {
     return settings;
   });
 
-  // 托盘温度图标：渲染层 canvas 画温度数字 → dataURL → nativeImage（仅接受图片 dataURL，超长拒绝）
-  ipcMain.on('tray:temp', (_e, dataURL) => {
+  // 托盘温度图标：渲染层 canvas 画温度数字 → dataURL → nativeImage（仅接受 PNG dataURL，超长拒绝）
+  ipcMain.on('tray:temp', (e, dataURL) => {
+    if (!allow(e, 'tray:temp', 300)) return;
     if (!tray || settings.trayTemp === false) return;
     try {
       const s = String(dataURL || '');
-      if (s.slice(0, 11) !== 'data:image/') return;
-      if (s.length > 200000) return;
+      if (!isPngDataUrl(s, 200000)) return;
       const img = nativeImage.createFromDataURL(s);
       if (!img.isEmpty()) tray.setImage(img);
-    } catch (e) { }
+    } catch (err) { }
   });
 
-  // 天气早晚报：渲染层组装文案（本地去重），主进程发系统通知
-  ipcMain.on('notify', (_e, p) => {
+  // 天气早晚报：渲染层组装文案（本地去重），主进程发系统通知（限频防刷屏）
+  ipcMain.on('notify', (e, p) => {
+    if (!allow(e, 'notify', 20)) return;
     if (!p || typeof p !== 'object') return;
     const title = String(p.title == null ? '' : p.title).slice(0, 60);
     const body = String(p.body == null ? '' : p.body).slice(0, 300);
@@ -637,47 +676,66 @@ function registerIpc() {
   });
 
   // 吸顶小窗悬停：进入 → 展开完整插件；离开 → 延时收起
-  ipcMain.on('dock:hover', (_e, inside) => handleDockHover(!!inside));
+  ipcMain.on('dock:hover', (e, inside) => {
+    if (!allow(e, 'dock:hover', 1200)) return;
+    handleDockHover(inside === true);
+  });
 
-  let weatherInflight = null; // { key, promise }：同地点并发刷新共享一次网络请求
-  ipcMain.handle('weather:get', (_e, p) => {
-    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return Promise.resolve({ error: '坐标无效' });
-    const key = [p.lat, p.lon, p.name || '', p.code || ''].join('|');
-    if (weatherInflight && weatherInflight.key === key) return weatherInflight.promise;
-    const promise = (async () => {
+  // 按地点 key 管理并发请求：A→B→A 时第二个 A 复用首个 A，不重复发网络
+  const weatherInflight = createKeyedInflight();
+  ipcMain.handle('weather:get', (e, p) => {
+    if (!allow(e, 'weather:get', 120)) return Promise.resolve({ error: '请求无效或过于频繁' });
+    const q = validateWeatherQuery(p);
+    if (!q) return Promise.resolve({ error: '坐标无效' });
+    const key = [q.lat, q.lon, q.name, q.code].join('|');
+    return weatherInflight.run(key, () => (async () => {
       // 全源瞬时失败（限流/抖动）：整体重试一次，短退避，不放大单源重试
       let lastErr;
       for (let i = 0; i < 2; i++) {
-        try { return await fetchWeather(p.lat, p.lon, p.name, p.code); }
-        catch (e) { lastErr = e; if (i === 0) await new Promise(r => setTimeout(r, 900)); }
+        try { return await fetchWeather(q.lat, q.lon, q.name, q.code); }
+        catch (err) { lastErr = err; if (i === 0) await new Promise(r => setTimeout(r, 900)); }
       }
       throw lastErr;
-    })().catch(err => ({ error: String(err.message || err) }));
-    weatherInflight = { key, promise };
-    promise.finally(() => { if (weatherInflight && weatherInflight.promise === promise) weatherInflight = null; });
-    return promise;
+    })().catch(err => ({ error: String((err && err.message) || err) })));
   });
 
-  ipcMain.handle('weather:archive', (_e, p) => {
-    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return Promise.resolve(null);
-    return fetchArchive(p.lat, p.lon).catch(() => null); // 历史气候失败不拖垮主流程
+  ipcMain.handle('weather:archive', (e, p) => {
+    if (!allow(e, 'weather:archive', 30)) return Promise.resolve(null);
+    const q = validateWeatherQuery(p);
+    if (!q) return Promise.resolve(null);
+    return fetchArchive(q.lat, q.lon).catch(() => null); // 历史气候失败不拖垮主流程
   });
-  ipcMain.handle('radar:frames', () => fetchRadarFrames());
-  ipcMain.handle('city:current', (_e, p) => {
-    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return Promise.resolve(null);
-    return fetchCityCurrent(p.lat, p.lon, p.name, p.code).catch(() => null);
+  ipcMain.handle('radar:frames', (e) => {
+    if (!allow(e, 'radar:frames', 60)) return Promise.resolve(null);
+    return fetchRadarFrames();
   });
-  ipcMain.handle('png:save', (_e, dataURL) => savePng(dataURL).catch(() => null));
+  ipcMain.handle('city:current', (e, p) => {
+    if (!allow(e, 'city:current', 240)) return Promise.resolve(null);
+    const q = validateWeatherQuery(p);
+    if (!q) return Promise.resolve(null);
+    return fetchCityCurrent(q.lat, q.lon, q.name, q.code).catch(() => null);
+  });
+  ipcMain.handle('png:save', async (e, dataURL) => {
+    if (!allow(e, 'png:save', 12)) return null;
+    if (!isPngDataUrl(dataURL, 12 * 1024 * 1024)) return null;
+    if (pngSaving) return null;                       // 同一时刻只允许一个保存对话框
+    pngSaving = true;
+    try { return await savePng(dataURL).catch(() => null); } finally { pngSaving = false; }
+  });
   // 分享卡一键复制到剪贴板（粘贴到聊天窗口最快的路径）
-  ipcMain.handle('png:copy', (_e, dataURL) => {
-    const s = String(dataURL || '');
-    if (!/^data:image\/png;base64,/.test(s) || s.length > 12 * 1024 * 1024) return false;
-    try { clipboard.writeImage(nativeImage.createFromDataURL(s)); return true; } catch (e) { return false; }
+  ipcMain.handle('png:copy', (e, dataURL) => {
+    if (!allow(e, 'png:copy', 60)) return false;
+    if (!isPngDataUrl(dataURL, 12 * 1024 * 1024)) return false;
+    try { clipboard.writeImage(nativeImage.createFromDataURL(dataURL)); return true; } catch (err) { return false; }
   });
   // 托盘动态信息：悬停即见「温度 · 天气 · 城市 · 更新时间」，并顺带重建右键菜单
-  ipcMain.on('tray:info', (_e, text) => refreshTrayMenu(String(text == null ? '' : text)));
+  ipcMain.on('tray:info', (e, text) => {
+    if (!allow(e, 'tray:info', 300)) return;
+    refreshTrayMenu(String(text == null ? '' : text));
+  });
 
-  ipcMain.handle('geo:search', async (_e, q) => {
+  ipcMain.handle('geo:search', async (e, q) => {
+    if (!allow(e, 'geo:search', 60)) return { error: '请求过于频繁，请稍后重试' };
     // 双源并行合并 + 智能排序（geo.searchPlaces）；toy1（中国天气网地名库）元数据作校验信号：
     // 返回里没有「对得上省/名」的结果时（如「慈溪」只搜出安徽/广东同名小村），
     // 用 toy1 的拼音做二次召回——Open-Meteo 库以拼音为名，查 "Cixi" 才能召回真正的慈溪市。
@@ -701,25 +759,31 @@ function registerIpc() {
     } catch (err) { return { error: friendlyNetError(err) }; }
   });
 
-  ipcMain.handle('geo:reverse', async (_e, p) => {
+  ipcMain.handle('geo:reverse', async (e, p) => {
+    if (!allow(e, 'geo:reverse', 60)) return { error: '请求过于频繁，请稍后重试' };
+    const q = validateReverseQuery(p);
+    if (!q) return { error: '坐标无效' };
     try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=zh&zoom=16&addressdetails=1&lat=${p.lat}&lon=${p.lon}`;
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=zh&zoom=16&addressdetails=1&lat=${q.lat}&lon=${q.lon}`;
       const r = await got(url, 15000);
-      const loc = parseNominatim(r);
-      if (!loc.detail && p.fallbackName) loc.detail = p.fallbackName;
+      const loc = parseNominatim(r || {});
+      if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) { loc.lat = q.lat; loc.lon = q.lon; }
+      if (!loc.detail && q.fallbackName) loc.detail = q.fallbackName;
       return loc;
     } catch (err) { return { error: friendlyNetError(err) }; }
   });
 
-  ipcMain.handle('geo:iplocate', async () => {
+  ipcMain.handle('geo:iplocate', async (e) => {
+    if (!allow(e, 'geo:iplocate', 12)) return { error: '请求过于频繁，请稍后重试' };
     // IP 定位：三源投票（ip-api + pconline 国内库 + ipwho.is）聚合出最深名字链，
-    // 坐标先用名字检索精化到正确区县（IP 库坐标常偏到运营商枢纽、移动宽带常只到地级市），
-    // 再逆地理补街道级地址链，最后附中国天气网城市码（保证国内天气数据按对的城市取）。
+    // 坐标先用名字检索精化到正确区县，再逆地理补街道级地址链，最后附中国天气网城市码。
     const ip = await locateByIp().catch(() => null);
-    if (!ip || !Number.isFinite(ip.lat)) return { error: '无法获取网络定位' };
+    if (!ip || !Number.isFinite(ip.lat) || !Number.isFinite(ip.lon)) return { error: '无法获取网络定位' };
     let loc;
     try {
-      loc = await reverseGeo(ip.lat, ip.lon);
+      const rloc = await reverseGeo(ip.lat, ip.lon);
+      loc = rloc || {};
+      if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) { loc.lat = ip.lat; loc.lon = ip.lon; }
       // 反查结果过粗（主名只到地级市/省份）→ 用 IP 的区县名精化主名，别停在「宁波」级
       const nm = clean(loc.name), coarse = !nm || nm === clean(ip.city) || nm === clean(ip.province);
       if (coarse && ip.district) {
@@ -741,41 +805,58 @@ function registerIpc() {
     try {
       const meta = await cnSrc.searchCityMeta(loc.name);
       if (meta) loc.code = meta.code;
-    } catch (e) { /* toy1 限流不阻塞定位 */ }
+    } catch (err) { /* toy1 限流不阻塞定位 */ }
     return loc;
   });
 
-  ipcMain.handle('win:action', (_e, act) => {
-    if (!win) return;
+  ipcMain.handle('win:action', (e, act) => {
+    if (!allow(e, 'win:action', 120)) return null;
+    if (!win || win.isDestroyed()) return null;
     if (act === 'close') { stopHoverPoll(); win.hide(); }
-    else if (act === 'quit') { stopHoverPoll(); win = null; app.quit(); }
+    else if (act === 'quit') { stopHoverPoll(); setGlue(false); win = null; app.quit(); }
     else if (act === 'hide') { stopHoverPoll(); win.hide(); }
     else if (act === 'show') win.show();
     else if (act === 'pin') { const on = !settings.alwaysOnTop; persist({ alwaysOnTop: on }); applyTopmost(); return on; }
   });
 
-  ipcMain.handle('app:version', () => app.getVersion());
-
-  // 外链跳转（数据卡 → 网页详情）：白名单校验通过才交给系统默认浏览器，
-  // 且必须打开「规范化后的 URL」——校验 WHATWG 解析、打开原始串会留下解析差异面
-  ipcMain.handle('ext:open', (_e, url) => {
-    if (!isAllowedExtUrl(url)) return false;
-    try { shell.openExternal(new URL(String(url)).href).catch(() => { }); } catch (e) { return false; }
-    return true;
+  ipcMain.handle('app:version', (e) => {
+    if (!allow(e, 'app:version', 60)) return '';
+    return app.getVersion();
   });
 
-  // OTA 在线更新
-  ipcMain.handle('update:check', () => { checkForUpdates(true); return true; });
-  ipcMain.handle('update:download', () => { startUpdateDownload(); return true; });
-  ipcMain.handle('update:install', () => { installUpdate(); return true; });
-  ipcMain.handle('update:state', () => updateState);
+  // 外链跳转（数据卡 → 网页详情）：白名单校验通过才交给系统默认浏览器，
+  // 且必须打开规范化 URL；等待 shell.openExternal 真正成功才返回 true，失败返回 false。
+  ipcMain.handle('ext:open', async (e, url) => {
+    if (!allow(e, 'ext:open', 30)) return false;
+    return openExternalSafely(shell, url);
+  });
+
+  // OTA 在线更新（返回值只表示请求已受理/被拒，真实结果走 update:state）
+  ipcMain.handle('update:check', (e) => {
+    if (!allow(e, 'update:check', 12)) return false;
+    checkForUpdates(true);
+    return true;
+  });
+  ipcMain.handle('update:download', (e) => {
+    if (!allow(e, 'update:download', 6)) return false;
+    startUpdateDownload();
+    return true;
+  });
+  ipcMain.handle('update:install', (e) => {
+    if (!allow(e, 'update:install', 6)) return false;
+    installUpdate();
+    return true;
+  });
+  ipcMain.handle('update:state', (e) => {
+    if (!allow(e, 'update:state', 60)) return null;
+    return updateState;
+  });
 
   // 窗口手动拖拽兜底：Win11 透明无边框窗 + setShape 下 -webkit-app-region:drag 可能失效。
-  // 失效时渲染进程发来鼠标屏幕坐标，这里移动窗口；原生拖拽生效时渲染进程收不到事件，不会冲突。
-  let dragBase = null;
-  ipcMain.on('win:drag', (_e, sx, sy) => {
+  ipcMain.on('win:drag', (e, sx, sy) => {
+    if (!allow(e, 'win:drag', 30000)) return;
     if (!win || win.isDestroyed()) return;
-    if (!Number.isFinite(sx) || !Number.isFinite(sy)) return; // NaN/Infinity 不进 setPosition
+    if (typeof sx !== 'number' || typeof sy !== 'number' || !Number.isFinite(sx) || !Number.isFinite(sy)) return;
     if (!dragBase) {
       const p = win.getPosition();
       dragBase = { sx, sy, wx: p[0], wy: p[1] };   // 首帧只建基准，不动
@@ -783,9 +864,11 @@ function registerIpc() {
     }
     win.setPosition(dragBase.wx + Math.round(sx - dragBase.sx), dragBase.wy + Math.round(sy - dragBase.sy));
   });
-  ipcMain.on('win:drag-end', () => { dragBase = null; });
+  ipcMain.on('win:drag-end', (e) => {
+    if (!allow(e, 'win:drag-end', 600)) return;
+    dragBase = null;
+  });
 }
-
 function applyAutoLaunch(on) {
   try {
     app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath });
@@ -809,14 +892,28 @@ function createWindow() {
   const wa = screen.getPrimaryDisplay().workArea;
   const size = adoptWinSize();
   baseSize = size;
+  let saveTimer = null, snapTimer = null, bootSnapTimer = null;
+  const minTimers = [];
+  const clearWinTimers = () => {
+    clearTimeout(saveTimer); saveTimer = null;
+    clearTimeout(snapTimer); snapTimer = null;
+    clearTimeout(bootSnapTimer); bootSnapTimer = null;
+    while (minTimers.length) clearTimeout(minTimers.pop());
+  };
   const startDocked = !!settings.docked && settings.edgeDock !== false;
   let x, y;
   if (startDocked) {
-    // 上次退出时处于吸顶态：窗口尺寸不变，只把小窗对位到顶部
-    const px = Number.isFinite(settings.dockX) ? settings.dockX : wa.x + wa.width - PILL_W - 36;
-    x = px - Math.round((size.w - PILL_W) / 2);
-    y = wa.y;
-    x = clamp(x, wa.x, wa.x + wa.width - size.w);
+    // 上次退出时处于吸顶态：按显示器 id+相对位置恢复（DPI 变化），旧数据/拔屏按 dockX 就近还原
+    const restored = computeDockRestore({
+      dockX: Number.isFinite(settings.dockX) ? settings.dockX : null,
+      dockDisplayId: settings.dockDisplayId,
+      dockRelX: typeof settings.dockRelX === 'number' ? settings.dockRelX : null,
+      displays: screen.getAllDisplays(), primary: screen.getPrimaryDisplay(), baseW: size.w
+    });
+    x = restored.x; y = restored.y;
+    if (restored.pillX !== settings.dockX || restored.displayId !== settings.dockDisplayId || restored.relX !== settings.dockRelX) {
+      persist({ dockX: restored.pillX, dockDisplayId: restored.displayId, dockRelX: restored.relX });
+    }
   } else if (settings.winPos && Number.isFinite(settings.winPos.x)) { x = settings.winPos.x; y = settings.winPos.y; }
   else { x = wa.x + wa.width - size.w - 36; y = wa.y + wa.height - size.h - 24; }
   // 位置自愈：落盘位置已完全离开所有屏幕（拔显示器/换分辨率残留的坏数据）→ 回退默认位
@@ -847,6 +944,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       spellcheck: false
     }
   });
@@ -854,6 +952,12 @@ function createWindow() {
   // 渲染层即使被注入也不许外跳或开窗
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // 权限收敛：本应用所有特权能力都在主进程（通知/剪贴板/外链），渲染层不需要任何浏览器权限
+  try {
+    const ses = win.webContents.session;
+    ses.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+    ses.setPermissionCheckHandler(() => false);
+  } catch (e) { }
   applyTopmost();
   /* 吸顶小窗常驻桌面（用户反馈：点「显示桌面」小窗被一起最小化带走）。
      系统级最小化（Win+D / Win+M / 任务栏「显示桌面」）是唯一能让本窗最小化的入口
@@ -871,13 +975,16 @@ function createWindow() {
   win.on('minimize', () => {
     if (!settings.docked) return;
     setImmediate(undoMinimize);        // 最小化事件后立即拉回
-    setTimeout(undoMinimize, 40);      // 系统最小化动画期间再兜一次（事件时序竞争）
-    setTimeout(undoMinimize, 250);
+    minTimers.push(setTimeout(undoMinimize, 40));   // 系统最小化动画期间再兜一次（事件时序竞争）
+    minTimers.push(setTimeout(undoMinimize, 250));
   });
-  win.on('closed', () => { stopHoverPoll(); setGlue(false); });
-  // 隐藏到托盘时停掉 260ms 光标轮询，重新显示时再起（避免后台无效唤醒）
-  win.on('hide', stopHoverPoll);
-  win.on('show', () => { if (settings.docked && settings.edgeDock !== false) ensureHoverPoll(); });
+  win.on('closed', () => { stopHoverPoll(); setGlue(false); clearWinTimers(); });
+  // 隐藏到托盘时停掉光标轮询 + 壁纸层 z 序轮询，重新显示时再起（避免后台无效唤醒）
+  win.on('hide', () => { stopHoverPoll(); setGlue(false); });
+  win.on('show', () => {
+    applyTopmost();
+    if (settings.docked && settings.edgeDock !== false) ensureHoverPoll();
+  });
   // shot 自检：加载前清一次 HTTP 缓存，防止 file:// 的 styles.css 等被磁盘缓存住（改动看似不生效）
   if (SHOT_MODE) { try { win.webContents.session.clearCache().catch(() => { }); } catch (e) { } }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -891,7 +998,7 @@ function createWindow() {
   });
   if (startDocked) { hoverArmed = true; ensureHoverPoll(); }
   // 启动自愈：窗口贴在屏幕顶端（比如上次拖到顶没吸附成功）→ 自动收起为温度小窗
-  if (!SHOT_MODE && !startDocked) setTimeout(checkSnap, 1200);
+  if (!SHOT_MODE && !startDocked) bootSnapTimer = setTimeout(checkSnap, 1200);
 
   // 渲染进程报错输出到控制台，便于排查。
   // Electron 33 起 console-message 改为事件对象携带 level/message（旧位置参数已弃用），
@@ -1320,6 +1427,8 @@ function createWindow() {
   // 合成 MouseEvent 绕过命中测试/指针捕获/按钮状态，正是「自检全过、真机拖不动」的盲区；
   // 这里走 webContents.sendInputEvent，与真实鼠标同一条输入管线，渲染层收到的是真 pointer 事件。
   if (process.argv.includes('--shot-globe')) {
+    // Electron 45 起 sendInputEvent 只认 leftButtonDown；33 仍用旧别名 isLeftButtonDown
+    const DRAG_MOD = Number(String(process.versions.electron || '0').split('.')[0]) >= 45 ? 'leftButtonDown' : 'isLeftButtonDown';
     const shoot = async (name, rect) => {
       const img = rect ? await win.webContents.capturePage(rect) : await win.webContents.capturePage();
       const out = path.join(app.isPackaged ? process.cwd() : __dirname, name);
@@ -1364,7 +1473,7 @@ function createWindow() {
         await tap({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
         const mid = JSON.parse(await read(`Globe._debug.isDragActive()`));
         for (const [dx, dy] of [[60, 0], [130, -30], [170, -50]]) {
-          await tap({ type: 'mouseMove', x: cx + dx, y: cy + dy, modifiers: ['isLeftButtonDown'] });
+          await tap({ type: 'mouseMove', x: cx + dx, y: cy + dy, modifiers: [DRAG_MOD] });
         }
         await tap({ type: 'mouseUp', x: cx + 170, y: cy - 50, button: 'left', clickCount: 1 });
         await new Promise(r => setTimeout(r, 350));
@@ -1388,7 +1497,7 @@ function createWindow() {
         const bx = Math.round(geo0.bar.x + geo0.bar.w * 0.85), by = Math.round(geo0.bar.y + geo0.bar.h / 2);
         const tx = Math.round(geo0.bar.x + geo0.bar.w * 0.2);
         await tap({ type: 'mouseDown', x: bx, y: by, button: 'left', clickCount: 1 });
-        await tap({ type: 'mouseMove', x: tx, y: by, modifiers: ['isLeftButtonDown'] });
+        await tap({ type: 'mouseMove', x: tx, y: by, modifiers: [DRAG_MOD] });
         await tap({ type: 'mouseUp', x: tx, y: by, button: 'left', clickCount: 1 });
         await new Promise(r => setTimeout(r, 350));
         const s3 = JSON.parse(await read(`{ fill: document.getElementById('gFill').style.width, drag: Globe._debug.isDragActive() }`));
@@ -1399,7 +1508,7 @@ function createWindow() {
         // 3. 演示模式弄脏状态（真实拖球+真实拨条）→ 点「真实自转」一键全复位
         await win.webContents.executeJavaScript(`(() => { if (Globe._debug.getSpeed() === 1) document.getElementById('globeMode').click(); })()`);
         await tap({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
-        await tap({ type: 'mouseMove', x: cx + 100, y: cy - 40, modifiers: ['isLeftButtonDown'] });
+        await tap({ type: 'mouseMove', x: cx + 100, y: cy - 40, modifiers: [DRAG_MOD] });
         await tap({ type: 'mouseUp', x: cx + 100, y: cy - 40, button: 'left', clickCount: 1 });
         await tap({ type: 'mouseDown', x: Math.round(geo0.bar.x + geo0.bar.w * 0.92), y: by, button: 'left', clickCount: 1 });
         await tap({ type: 'mouseUp', x: Math.round(geo0.bar.x + geo0.bar.w * 0.92), y: by, button: 'left', clickCount: 1 });
@@ -1824,7 +1933,61 @@ $g.Dispose();$bmp.Dispose()`);
     }, 1500);
   }
 
-  let saveTimer = null;
+  // --shot-security：真实主进程 IPC 信任边界/入参/限流回归（独立跑，不污染常规自检）
+  if (process.argv.includes('--shot-security')) {
+    setTimeout(async () => {
+      const passes = [];
+      const check = (name, ok, detail) => { passes.push(!!ok); console.log('[security-test]', name, detail !== undefined ? JSON.stringify(detail) : '', ok ? 'PASS' : 'FAIL'); };
+      const backup = JSON.parse(JSON.stringify(settings));
+      try {
+        const r1 = JSON.parse(await win.webContents.executeJavaScript(`sky.fetchWeather(999, 0).then(x => JSON.stringify(x))`));
+        check('weather-reject-range', /坐标无效/.test(r1.error || ''), r1);
+        const r2 = JSON.parse(await win.webContents.executeJavaScript(`sky.geoReverse('1&evil=1', 0, 'x').then(x => JSON.stringify(x))`));
+        check('reverse-reject-type', /坐标无效/.test(r2.error || ''), r2);
+        const r3 = await win.webContents.executeJavaScript(`sky.openExternal('https://evil.example/')`);
+        check('ext-reject-non-whitelist', r3 === false, r3);
+        const r4 = JSON.parse(await win.webContents.executeJavaScript(`sky.updateSettings({ updateUrl: 'http://evil.example/', refreshMinutes: 5, hacked: 'x', autoLocate: { bad: 1 }, alerts: [{ id: 'a', type: 'rain', threshold: 'NaN', lead: -5 }, { id: 'b', type: 'uv', threshold: 6, lead: 99999 }] }).then(s => JSON.stringify({ u: s.updateUrl, r: s.refreshMinutes, hacked: ('hacked' in s), a: s.autoLocate, alerts: s.alerts }))`));
+        check('settings-sanitize', r4.u !== 'http://evil.example/' && r4.r === 5 && !r4.hacked && typeof r4.a === 'boolean' &&
+          Array.isArray(r4.alerts) && r4.alerts.length === 1 && r4.alerts[0].id === 'b' && r4.alerts[0].lead === 1440 && r4.alerts[0].threshold === 6, r4);
+        // 未受信任 webContents（无 preload、nodeIntegration）直接调 IPC：必须被信任边界拒绝
+        const rogue = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false } });
+        await rogue.loadURL('data:text/html,<html><body>rogue</body></html>');
+        const rr = JSON.parse(await rogue.webContents.executeJavaScript(`(async () => {
+          const { ipcRenderer } = require('electron');
+          const g = await ipcRenderer.invoke('settings:get');
+          const w = await ipcRenderer.invoke('weather:get', { lat: 30, lon: 121 });
+          const e = await ipcRenderer.invoke('ext:open', 'https://www.windy.com/?temp,30,121,8');
+          const v = await ipcRenderer.invoke('app:version');
+          return JSON.stringify({ g, w, e, v });
+        })()`));
+        try { rogue.destroy(); } catch (e) { }
+        check('ipc-untrusted-rogue-window', rr.g === null && rr.w && /请求无效/.test(rr.w.error || '') && rr.e === false && rr.v === '', rr);
+        // 频率上限：app:version 60/min → 第 61 次被静默限流（返回空串）
+        const rl = JSON.parse(await win.webContents.executeJavaScript(`(async () => {
+          let first = '', last = '';
+          for (let i = 0; i < 62; i++) { const v = await sky.version(); if (i === 0) first = v; last = v; }
+          return JSON.stringify({ first, last });
+        })()`));
+        check('ipc-rate-limit', !!rl.first && rl.last === '', rl);
+        // 生命周期：吸顶桌面部件态下 hide 必须同时停掉 hover 轮询与壁纸层 z 序轮询，show 时恢复
+        settings.docked = true; settings.alwaysOnTop = false;
+        applyTopmost(); ensureHoverPoll();
+        await new Promise(r => setTimeout(r, 300));
+        const activePoll = !!hoverPoll && !!glueTimer;
+        win.hide();
+        await new Promise(r => setTimeout(r, 300));
+        const stopped = hoverPoll === null && glueTimer === null;
+        win.show();
+        await new Promise(r => setTimeout(r, 200));
+        const resumed = !!glueTimer;
+        check('hidden-stops-polls', activePoll && stopped && resumed, { activePoll, stopped, resumed, hover: !!hoverPoll, glue: !!glueTimer });
+      } catch (e) { console.error('[security-test] failed', e); check('exception', false, String((e && e.message) || e)); }
+      try { persist(backup); } catch (e) { }
+      console.log('[security-test] DONE', (passes.length === 7 && passes.every(Boolean)) ? 'PASS' : 'FAIL');
+      app.exit(0);
+    }, 3000);
+  }
+
   const saveGeom = () => {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -1842,9 +2005,8 @@ $g.Dispose();$bmp.Dispose()`);
       if (settings.docked) {
         // 吸顶态不覆盖 winPos，但小窗位置记忆必须跟上大窗平移（展开态拖动/程序移位），
         // 否则重启/开机自启后小窗按旧 dockX 还原 = 「小窗位置没变」
-        const wa = screen.getDisplayMatching(b).workArea;
-        const px = clamp(Math.round(b.x + baseSize.w / 2 - PILL_W / 2), wa.x, wa.x + wa.width - PILL_W);
-        if (px !== settings.dockX) { settings.dockX = px; persist({ dockX: px }); }
+        const target = dockTarget({ bounds: b, displays: screen.getAllDisplays(), primary: screen.getPrimaryDisplay(), baseW: baseSize.w });
+        rememberDockTarget(target);
         return;
       }
       persist({ winPos: { x: b.x, y: b.y }, winSize: { w: baseSize.w, h: baseSize.h } });
@@ -1857,7 +2019,6 @@ $g.Dispose();$bmp.Dispose()`);
   win.on('move', saveGeom);
   win.on('resize', saveGeom);
   // 拖拽结束（debounce，兼容 Windows 无 moved 事件的情况）→ 吸附 / 解除吸附
-  let snapTimer = null;
   const scheduleSnap = () => {
     clearTimeout(snapTimer);
     snapTimer = setTimeout(checkSnap, 350);
@@ -1912,6 +2073,8 @@ const DEFAULT_UPDATE_URL = 'https://github.com/kmnn111/sky-weather-widget/releas
 let autoUpdater = null;
 let updateState = { type: 'idle' };
 let updateTimer = null;
+let updateKickoffTimer = null;
+let updateCheckAt = 0;
 let checkWatchdog = null; // 检查看门狗：网络异常时更新请求可能永远挂起不回调，超时收场别让界面一直转圈
 let pendingUpdateSha = ''; // 本次下载完成的安装包 sha512；用户确认安装时落盘为消费标记（防同版本热修重推循环）
 
@@ -1929,7 +2092,8 @@ function otaLog(...args) {
 function effectiveUpdateUrl() {
   const cli = process.argv.find(a => a.startsWith('--update-url='));
   const url = cli ? cli.slice('--update-url='.length) : (settings.updateUrl || DEFAULT_UPDATE_URL);
-  return String(url || '').trim().replace(/\/+$/, '');
+  // 更新源只允许 https（本地调试允许 localhost http）；非法 URL 一律视为未配置
+  return validateUpdateUrl(url, { allowLocalHttp: true }) || '';
 }
 
 // 系统推送通知：吸顶小窗看不到更新横幅，发现新版本/更新就绪时发系统通知（每版本每类型只推一次）
@@ -2001,6 +2165,20 @@ function setupAutoUpdate() {
       otaLog('error', msg);
       sendUpdateState({ type: 'error', message: msg });
     });
+    // 打包态强制发布者签名校验：app-update.yml 缺 publisherName 或签名不匹配时拒绝安装更新。
+    // 开发态 / SHOT 自检态不拦截（假 OTA 源用于链路测试，不会真正安装）。
+    const updateYml = path.join(process.resourcesPath || __dirname, 'app-update.yml');
+    if (app.isPackaged && !SHOT_MODE) {
+      installSignatureEnforcement({
+        autoUpdater,
+        isPackaged: app.isPackaged,
+        isTestMode: SHOT_MODE,
+        readPublisherNames: () => {
+          try { return parsePublisherNames(fs.readFileSync(updateYml, 'utf8')); } catch (e) { return []; }
+        },
+        log: otaLog
+      });
+    }
     otaLog('autoUpdater ready');
   } catch (e) { otaLog('autoUpdater init failed', String(e)); }
 }
@@ -2011,12 +2189,15 @@ function checkForUpdates(manual) {
   const url = effectiveUpdateUrl();
   if (!autoUpdater) { if (manual) sendUpdateState({ type: 'error', message: '更新组件未就绪' }); return; }
   if (!app.isPackaged && !testing) { if (manual) sendUpdateState({ type: 'error', message: '开发模式不支持在线更新' }); return; }
+  if (updateState.type === 'checking' && Date.now() - updateCheckAt < 5000) return; // 同一次检查未收尾不重复发
   if (!url) {
     otaLog('skip check: update url not configured');
     if (manual) sendUpdateState({ type: 'unconfigured' });
     return;
   }
   try {
+    updateCheckAt = Date.now();
+    updateState = { type: 'checking' };
     autoUpdater.setFeedURL({ provider: 'generic', url });
     otaLog('checking', url);
     // 看门狗：更新请求可能被坏代理/网络挂死（不回调、不报错），25 秒无状态推进按超时收场
@@ -2031,26 +2212,34 @@ function checkForUpdates(manual) {
       const msg = String((err && err.message) || err);
       otaLog('check error', msg);
       if (checkWatchdog) { clearTimeout(checkWatchdog); checkWatchdog = null; }
-      if (manual) sendUpdateState({ type: 'error', message: msg });
+      sendUpdateState({ type: 'error', message: msg });
     });
   } catch (e) {
     const msg = String((e && e.message) || e);
     otaLog('check threw', msg);
     if (checkWatchdog) { clearTimeout(checkWatchdog); checkWatchdog = null; }
-    if (manual) sendUpdateState({ type: 'error', message: msg });
+    sendUpdateState({ type: 'error', message: msg });
   }
 }
 
 function startUpdateDownload() {
-  if (!autoUpdater) return;
+  // 只有「发现可用新版本」才能开始下载；并发/重复点击被状态机拦截
+  if (!autoUpdater || updateState.type !== 'available') return;
   otaLog('download start');
   sendUpdateState({ type: 'downloading', percent: 0 });
-  const p = autoUpdater.downloadUpdate();
-  if (p && p.catch) p.catch(err => { const msg = String((err && err.message) || err); otaLog('download error', msg); sendUpdateState({ type: 'error', message: msg }); });
+  try {
+    const p = autoUpdater.downloadUpdate();
+    if (p && p.catch) p.catch(err => { const msg = String((err && err.message) || err); otaLog('download error', msg); sendUpdateState({ type: 'error', message: msg }); });
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    otaLog('download threw', msg);
+    sendUpdateState({ type: 'error', message: msg });
+  }
 }
 
 function installUpdate() {
-  if (!autoUpdater) return;
+  // 只有下载完成态允许安装；未下载/已出错时反复调用不得触发 quitAndInstall
+  if (!autoUpdater || updateState.type !== 'downloaded') return;
   otaLog('quitAndInstall');
   // 消费标记落盘：本次安装的安装包 sha512 → 重启后同 offer 按「已装」跳过（防循环弹窗）。
   // 必须在「确认安装」这一刻记录而不是下载完成时——下载后点「稍后」并未拥有，offer 应继续弹。
@@ -2060,7 +2249,7 @@ function installUpdate() {
 
 function scheduleUpdateChecks() {
   const cli = process.argv.find(a => a.startsWith('--update-url='));
-  setTimeout(() => checkForUpdates(false), cli ? 3000 : 30000); // 启动后首检（测试模式 3 秒）
+  updateKickoffTimer = setTimeout(() => { updateKickoffTimer = null; checkForUpdates(false); }, cli ? 3000 : 30000); // 启动后首检（测试模式 3 秒）
   updateTimer = setInterval(() => checkForUpdates(false), 4 * 3600 * 1000); // 每 4 小时
 }
 
@@ -2069,7 +2258,17 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  app.on('web-contents-created', (_e, contents) => {
+    try { contents.on('will-attach-webview', (ev) => ev.preventDefault()); } catch (e) { }
+  });
   app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
+  app.on('before-quit', () => {
+    stopHoverPoll();
+    setGlue(false);
+    if (updateKickoffTimer) { clearTimeout(updateKickoffTimer); updateKickoffTimer = null; }
+    if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
+    if (checkWatchdog) { clearTimeout(checkWatchdog); checkWatchdog = null; }
+  });
   app.whenReady().then(() => {
     loadSettings();
     // 截图自检环境常报「减少动态效果」；自检要验证形变插值本身，强制走 on 档，

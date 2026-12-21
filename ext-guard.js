@@ -19,4 +19,18 @@ function isAllowedExtUrl(u) {
     return ALLOWED_HOSTS.some(h => host === h || host.endsWith('.' + h));
   } catch (e) { return false; }
 }
-module.exports = { isAllowedExtUrl, ALLOWED_HOSTS };
+
+/** 校验通过后打开规范化 URL；必须等 shell.openExternal 真正完成，失败返回 false */
+async function openExternalSafely(shell, u) {
+  if (!isAllowedExtUrl(u)) return false;
+  if (!shell || typeof shell.openExternal !== 'function') return false;
+  let href;
+  try { href = new URL(String(u)).href; } catch (e) { return false; }
+  try {
+    await shell.openExternal(href);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+module.exports = { isAllowedExtUrl, ALLOWED_HOSTS, openExternalSafely };

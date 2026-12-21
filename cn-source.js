@@ -174,6 +174,7 @@ function extractVar(text, varName) {
 
 /* ---------------- weather_index：实况 + 官方预警 + 生活指数 ---------------- */
 async function fetchIndex(code) {
+  if (!/^\d{5,12}$/.test(String(code || ''))) throw new Error('bad city code');
   const t = await got('https://d1.weather.com.cn/weather_index/' + code + '.html', 10000, { headers: WCN_HEADERS, text: true }, 1);
   const j = s => { const raw = extractVar(t, s); return raw ? JSON.parse(raw) : null; };
   return { sk: j('dataSK'), alarm: j('alarmDZ'), zs: j('dataZS'), dz: j('cityDZ') };
@@ -181,6 +182,7 @@ async function fetchIndex(code) {
 
 /* ---------------- itboy 7 天聚合（⚠️ 必须 http） ---------------- */
 async function fetchItboy(code) {
+  if (!/^\d{5,12}$/.test(String(code || ''))) throw new Error('bad city code');
   const r = await got('http://t.weather.itboy.net/api/weather/city/' + code, 12000, {}, 2);
   return r && r.data ? r : null;
 }
@@ -193,7 +195,9 @@ function normalize(idx, itb) {
   // 实况（dataSK）：与 OM current 同名字段
   const sk = idx && idx.sk;
   if (sk) {
-    const { wmo, isDay } = wmoFromCn(sk.weathercode, sk.weather);
+    // 实况天气码/文字都缺失时不能拿 wmoFromCn 的兜底值 3(阴) 覆盖 Open-Meteo 的数值（缺数据 ≠ 阴天）
+    const hasWeather = String(sk.weathercode || '').trim() !== '' || String(sk.weather || '').trim() !== '';
+    const { wmo, isDay } = hasWeather ? wmoFromCn(sk.weathercode, sk.weather) : { wmo: null, isDay: null };
     out.city = sk.cityname || '';
     out.code = sk.city || '';
     const wde = String(sk.wde || '').toUpperCase();
@@ -219,7 +223,7 @@ function normalize(idx, itb) {
       const ymd = String(d.ymd || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) continue;
       time.push(ymd);
-      wcode.push(wmoFromCn('', d.type).wmo);
+      wcode.push(String(d.type || '').trim() ? wmoFromCn('', d.type).wmo : null); // 缺天气描述不伪造「阴」
       tmax.push(num(String(d.high || '').replace('高温', '')));
       tmin.push(num(String(d.low || '').replace('低温', '')));
       sunrise.push(/^\d{2}:\d{2}$/.test(String(d.sunrise)) ? ymd + 'T' + d.sunrise : null);
@@ -252,7 +256,7 @@ function normalize(idx, itb) {
 /* ---------------- 一键抓取：name/code -> 归一化国内数据 ----------------
    两路并行、各自容错；全空返回 null（调用方降级 Open-Meteo）。 */
 async function fetchCn(name, code) {
-  const cd = code || await searchCityCode(name);
+  const cd = /^\d{5,12}$/.test(String(code || '')) ? String(code) : await searchCityCode(name);
   if (!cd) return null;
   const [idx, itb] = await Promise.all([
     fetchIndex(cd).catch(() => null),

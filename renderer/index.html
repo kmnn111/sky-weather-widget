@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://tilecache.rainviewer.com https://*.is.autonavi.com; script-src 'self'" />
+    content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://tilecache.rainviewer.com https://*.is.autonavi.com; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <title>云上晴雨</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="living-sky.css" />
@@ -65,7 +65,7 @@
 
       <div class="hero-top drag">
         <div class="now-block">
-          <div class="now-temp"><span id="tempNow">--</span><em>°</em></div>
+          <div class="now-temp"><span id="tempNow">--</span><em id="tempDeg">°</em></div>
           <div class="now-cond-row">
             <div class="now-icon" id="nowIcon"></div>
             <div class="now-cond" id="condText">--</div>
@@ -311,6 +311,7 @@
       <h4>动效</h4>
       <select id="motionSelect" class="select">
         <option value="on">开启（推荐，始终播放，无视系统动效设置）</option>
+        <option value="system">跟随系统（系统减少动态效果时仅关闭装饰动画，保留雷达等功能动画）</option>
         <option value="off">关闭（全部静止，含雷达扫掠）</option>
       </select>
 

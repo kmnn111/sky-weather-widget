@@ -1994,3 +1994,33 @@ body.motion-quiet *::before, body.motion-quiet *::after {
   transition: none !important;
   scroll-behavior: auto !important;
 }
+/* system 档「减少动态效果」：仅装饰性无限循环动画静止；保留状态切换/开关/雷达帧/数据条等功能动画 */
+body.motion-reduced .mm-sprout,
+body.motion-reduced .ico .ico-glow,
+body.motion-reduced .ico .ico-rays,
+body.motion-reduced .ico .ico-cloud,
+body.motion-reduced .ico .ico-rain .drop,
+body.motion-reduced .ico .ico-snow .flake,
+body.motion-reduced .ico .ico-mist path,
+body.motion-reduced .ico .ico-wind path,
+body.motion-reduced .ico .ico-bolt,
+body.motion-reduced .ico .ico-twinkle,
+body.motion-reduced .ico-sway,
+body.motion-reduced .ico-sway2,
+body.motion-reduced .ico-pulse,
+body.motion-reduced .ico-swing,
+body.motion-reduced .ico-bob,
+body.motion-reduced .xcard::before,
+body.motion-reduced .xcard::after,
+body.motion-reduced .x-drops i,
+body.motion-reduced .x-flakes i,
+body.motion-reduced .x-cloth,
+body.motion-reduced .x-ico svg,
+body.motion-reduced .x-ico svg *,
+body.motion-reduced .xm-halo,
+body.motion-reduced .x-radar-sweep,
+body.motion-reduced .x-radar-me::after,
+body.motion-reduced .x-badge,
+body.motion-reduced .x-segs i {
+  animation: none !important;
+}

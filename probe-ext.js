@@ -233,7 +233,7 @@ app.whenReady().then(async () => {
     w.sendInputEvent({ type: 'mouseDown', x: px, y: py, button: 'left', clickCount: 1 });
     await wait(300);
     const mdState = await js('({ md: window.__md, btn: window.__mdBtn, mv: window.__mv })');
-    w.sendInputEvent({ type: 'mouseMove', x: px, y: py + 25, modifiers: ['isLeftButtonDown'] });
+    w.sendInputEvent({ type: 'mouseMove', x: px, y: py + 25, modifiers: [Number(String(process.versions.electron || '0').split('.')[0]) >= 45 ? 'leftButtonDown' : 'isLeftButtonDown'] });
     await wait(300);
     const mvState = await js(`({ mv: window.__mv, st: document.getElementById('widget').scrollTop, cls: document.getElementById('widget').className, st0: window.__st0 })`);
     w.sendInputEvent({ type: 'mouseUp', x: px, y: py + 25, button: 'left', clickCount: 1 });

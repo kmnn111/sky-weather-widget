@@ -9,12 +9,12 @@ app.whenReady().then(async () => {
     await win.loadFile(path.join(__dirname, 'probe.html'));
     const w = win.webContents;
     const wait = ms => new Promise(r => setTimeout(r, ms));
-    // 1) 普通拖拽（move 带 isLeftButtonDown 修饰）
+// 1) 普通拖拽（move 带 leftButtonDown 修饰；Electron 45 起不再识别旧别名 isLeftButtonDown）
     w.sendInputEvent({ type: 'mouseDown', x: 50, y: 50, button: 'left', clickCount: 1 });
     await wait(120);
-    w.sendInputEvent({ type: 'mouseMove', x: 80, y: 50, modifiers: ['isLeftButtonDown'] });
+    w.sendInputEvent({ type: 'mouseMove', x: 80, y: 50, modifiers: [Number(String(process.versions.electron || '0').split('.')[0]) >= 45 ? 'leftButtonDown' : 'isLeftButtonDown'] });
     await wait(120);
-    w.sendInputEvent({ type: 'mouseMove', x: 110, y: 50, modifiers: ['isLeftButtonDown'] });
+    w.sendInputEvent({ type: 'mouseMove', x: 110, y: 50, modifiers: [Number(String(process.versions.electron || '0').split('.')[0]) >= 45 ? 'leftButtonDown' : 'isLeftButtonDown'] });
     await wait(120);
     w.sendInputEvent({ type: 'mouseUp', x: 110, y: 50, button: 'left', clickCount: 1 });
     await wait(150);

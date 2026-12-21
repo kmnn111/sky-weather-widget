@@ -62,6 +62,24 @@
 - 🆕 发现新版本横幅提醒 →「立即更新」后台下载 →「立即重启」完成安装
 - ✅ sha512 校验，校验失败自动回退全量下载
 
+## 🛡 v1.1.3（待发布，未推送 OTA）· 全面代码审计与稳定性加固
+
+> 本版目标版本 **1.1.3**，仅完成源码修复、测试与本地打包验证；**未经确认不创建 Release、不推送 OTA**。完整审计清单、修改文件、测试结果与剩余风险见发布说明/审计报告。
+
+- 🔐 **IPC 信任边界与限流**：所有 `ipcMain` 入口校验 `sender === 主窗 webContents` 且 `senderFrame === 主 frame`、URL 为本地 `file://.../renderer/index.html`；坐标限定 ±90/±180 且必须是有限数值，`geo:reverse` 等补齐空对象/类型校验；城市码限数字 5–12 位，PNG dataURL 限 `data:image/png;base64` 且 ≤12MB；每类 IPC 加固定窗口限频；`settings:update` 清理非有限 alerts 阈值、clamp lead、拒绝 `autoLocate` 非布尔值；渲染窗显式 `sandbox: true`、拒绝全部浏览器权限请求、CSP 增补 `connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`。
+- 🧹 **preload 监听解绑**：`onUpdateState / onDockState / onTrayAction` 统一返回幂等解绑函数；`pagehide` 时释放所有订阅、UI 定时器与模块 rAF/定时器。
+- 🌦 **按地点 key 的并发合并**：`weatherInflight` 改为 `Map<key, Promise>`，同 key 复用、`A→B→A` 第二个 A 命中第一个 A，settle 只清自己；`lastGoodWeather` 同改按地点分桶，A 城失败不再拿 B 城旧数据顶包。
+- 🖥 **多显示器吸顶记忆**：新增 `dockDisplayId + dockRelX`（相对位置）持久化，兼容旧 `dockX`（含负坐标）；DPI/分辨率变化按比例还原，显示器拔除落到最近屏并夹紧；撤销/最小化/显示桌面链路回归通过。
+- 🔗 **外链失败如实返回**：`ext:open` 改为等待 `shell.openExternal` 完成，成功才返回 `true`，拒绝/异常返回 `false`。
+- 📦 **OTA 一致性与签名闸**：`effectiveUpdateUrl` 只接受 HTTPS（本地调试 localhost http）；打包态强制读取 `app-update.yml` 的 `publisherName` 并执行 Authenticode 校验，缺失/不匹配拒绝安装；新增 `npm run build:release` 产出 ASCII 命名 `dist-gh/SkyWeather-Setup-x.y.z.exe(.blockmap) + latest.yml`，自动校验版本/文件名/path/sha512/size 一致；正式发布需 `CSC_LINK` + `SKY_PUBLISHER_NAME`，`--allow-unsigned` 仅供本地验证且产物不可发布。
+- 🌡 **真实 0 与缺值分离**：`Weather.isNum / numOrNull` 统一识别 `null/undefined/''/NaN/boolean`；`SkyUnits.temp(0)==='0°'`、缺值 `'--'`；修复能见度 `0m` 被 `|| 10000` 当 10km、HAQI 全缺报「优」、NaN 天气码显示雷雨、风速 0 显示 0 级、趋势图缺测被画成 0°C、气压/历史/洗车/晾晒/感冒/穿衣等缺测误判。
+- 🌍 **跨时区 / 极昼极夜 / 跨午夜 / 唤醒**：地球面板改用目标城市墙钟帧（`utc_offset_seconds`）：日出日落、当前时刻、昼长、倒计时与进度条均按目标城市当地时间，物理晨昏线仍用真实 UTC；修复日出前误显示「距日落」；极昼极夜/换城清空旧昼长与旧进度；归档查询改本地日历日加减（修复 UTC 日期偏一天、2/29 非法 end_date）；跨午夜滚今天/月历/相对日期并补刷新；睡眠唤醒补主题/早晚报/过期数据。
+- ⏱ **生命周期与轮询优化**：壁纸层 z 序轮询 100ms→200ms 且隐藏到托盘/最小化/非吸顶即停、显示/展开恢复、退出清表；地球 2s/30s/120s 定时器隐藏即清、显示重建、`dispose` 断开 observer；雷达模块隐藏/关闭即停帧定时；FX 支持 `dispose`；主进程 `before-quit` 统一清理更新/看门狗/轮询定时器。
+- 🎞 **动效三档（装饰/功能分离）**：恢复「跟随系统」选项并默认仍为「开启」；`system` 档在系统开启「减少动态效果」时只加 `motion-reduced`——停光晕/飞鸟/流光/云层/粒子/图标/卡面扫光/雷达扫掠等装饰动画，**保留雷达回波帧轮播、地球、进度条、开关与面板过渡等功能动画**；`off` 档才全静止。
+- 🎨 **UI 细节**：首屏「日落/日出」整段不拆行；风力卡副标题去掉重复等级、缺值显示 `--`；夜色关键文本对比度与滚动关模糊纳入离线探针断言。
+- 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（31 条）、`probe-regression.js`（21 条离线真实渲染回归）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
+- ⚡ **Electron 升级评估**：见下方「Electron 升级」章节（单独提交/单独回归，不混入本次稳定性修复）。
+
 ## 🆕 v1.1.2 · Bug 修复 + GPU 合成层流畅度升级 + 全界面细节精修
 
 > **已发布（2026-12-14）**：到 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 `SkyWeather-Setup-1.1.2.exe`；已安装旧版启动后将自动收到 OTA 更新提示。实机自检 `--shot` **30 PASS / 0 FAIL**。
@@ -152,7 +170,7 @@
 
 ### 下载安装
 
-前往 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 **`SkyWeather-Setup-1.1.2.exe`**，双击安装即可。装好后常驻托盘，可在设置里开关开机自启、窗口置顶；后续版本可直接通过内置在线更新升级，无需重新下载。
+当前正式版到 [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载 **`SkyWeather-Setup-1.1.2.exe`**，双击安装即可。装好后常驻托盘，可在设置里开关开机自启、窗口置顶；后续版本可直接通过内置在线更新升级，无需重新下载。`main` 分支的 **v1.1.3** 已完成审计加固，待确认后按下方 OTA 流程发布。
 
 ### 开发与构建
 
@@ -162,6 +180,8 @@ cd sky-weather-widget
 npm install        # 安装依赖
 npm start          # 开发运行
 npm run dist       # 打包 NSIS 安装包 → dist/云上晴雨天气台-Setup-x.y.z.exe
+npm run build:release  # OTA 发布包 → dist-gh/SkyWeather-Setup-x.y.z.exe(.blockmap) + latest.yml（正式发布需签名环境变量，见下）
+npm test           # 统一回归入口：单元 + 现有 probe + 离线渲染回归 + --shot 系列
 ```
 
 数据源（国内直连、免密钥）：
@@ -172,7 +192,7 @@ npm run dist       # 打包 NSIS 安装包 → dist/云上晴雨天气台-Setup-
 
 ### OTA 更新部署
 
-发新版时，把 dist 目录下 **3 个文件**上传到同一个 HTTP(S) 目录（或 GitHub Release）：
+发新版时，运行 `npm run build:release`，把 `dist-gh` 目录下 **3 个文件**上传到同一个 HTTP(S) 目录（或 GitHub Release）：
 
 | 文件 | 说明 |
 | --- | --- |
@@ -180,7 +200,9 @@ npm run dist       # 打包 NSIS 安装包 → dist/云上晴雨天气台-Setup-
 | `SkyWeather-Setup-x.y.z.exe` | 安装包本体 |
 | `SkyWeather-Setup-x.y.z.exe.blockmap` | 差分更新块映射（可选，缺失则全量下载） |
 
-> 用 GitHub Release 作更新源时，资产名请使用 ASCII（如 `SkyWeather-Setup-x.y.z.exe`）——中文文件名在 `/releases/latest/download/` 直链下会 404。仓库脚本产出的 `dist-gh/` 即为可直接上传的 ASCII 三件套。
+> 用 GitHub Release 作更新源时资产名必须 ASCII：`SkyWeather-Setup-x.y.z.exe`（中文文件名在 `/releases/latest/download/` 直链下会 404）。`build:release` 固定输出 ASCII 三件套并自动校验 `latest.yml` 的 version/url/path/sha512/size 与安装包逐项一致，不一致直接失败。
+>
+> **发布者签名（v1.1.3 起强制）**：客户端打包态会读取 `app-update.yml` 的 `publisherName` 并校验下载安装包的 Authenticode 签名；缺失指纹或签名不匹配一律拒绝安装。正式构建必须设置 `CSC_LINK`、`CSC_KEY_PASSWORD` 与 `SKY_PUBLISHER_NAME`（证书主题 CN 或完整 DN，如 `CN=SkyWeather Studio, O=...`）。仅本地验证打包链路可用 `node scripts/build-release.js --allow-unsigned`，其未签名产物**不可用于 Release / OTA**。
 
 用户端两种接入方式：
 
@@ -192,9 +214,11 @@ npm run dist       # 打包 NSIS 安装包 → dist/云上晴雨天气台-Setup-
 ```
 sky-weather-widget/
 ├── main.js             # 主进程：窗口 / 吸顶小窗 / 托盘 / OTA / IPC
-├── preload.js          # 上下文桥接
+├── preload.js          # 上下文桥接（事件订阅返回解绑函数）
 ├── geo.js              # 数据层：地名 / 网络重试兜底
 ├── cn-source.js        # 国内源：中国天气网 + itboy（归一化合并 / 天气码映射）
+├── lib/                # 可单测纯逻辑：IPC 信任/限流、keyed inflight、吸顶几何、归档日期、OTA 发布者/清单校验
+├── tests/unit/         # node:test 单元回归（31 条，离线）
 ├── renderer/
 │   ├── index.html
 │   ├── app.js          # UI 渲染与交互（惯性滚动、窗口拖拽）
@@ -207,8 +231,11 @@ sky-weather-widget/
 ├── assets/             # 图标与字体
 ├── scripts/            # 构建与发版脚本
 ├── fake-ota-server.js  # 本地假 OTA 源（更新链路自检用）
+├── probe-regression.js # 离线 fixture 真实渲染回归（解绑/0与缺值/动效三档/跨时区地球/溢出对比度）
 ├── probe-net.js        # 数据源网络诊断（换网络后跑一遍即知各源状况）
-└── dist/               # npm run dist 产物（安装包 + latest.yml）
+├── scripts/run-tests.js # 统一测试入口（npm test）
+├── scripts/build-release.js # ASCII 发布三件套 + latest.yml/签名闸门
+└── dist-gh/            # build:release 产物（可上传 Release 的三件套）
 ```
 
 ## 📝 常见说明
@@ -217,7 +244,8 @@ sky-weather-widget/
 - **小窗常驻**：吸顶小窗是「桌面部件」——平时钉在壁纸层上方、待在所有程序窗口后面（不遮挡浏览器等任何程序），「显示桌面」（Win+D / 任务栏右下角小竖条）时随壁纸层一起浮出、始终不消失；打开「窗口置顶」开关则小窗常驻最上层（浮在程序之上）。大窗态保持系统正常最小化行为。
 - **夜色切换**：按当地日出日落精确翻转（以天气数据 sunrise / sunset 为准），不按固定钟点猜。
 - **更新横幅**：点「稍后」后同一版本只提醒一次；设置 → 软件更新 里可随时手动检查，已下载的更新可「立即重启」安装。
-- **调试自检**：`--shot` / `--shot-globe` / `--shot-update` / `--shot-dock` 为开发自检入口，日常使用无需关心。
+- **动效三档**：设置 → 动效可选「开启（默认）/ 跟随系统（仅减装饰动画，保留雷达等功能动画）/ 关闭（全静止）」。
+- **调试自检**：`npm test`（或 `npm run test:unit` / `test:probes` / `test:e2e`）统一运行；`--shot` / `--shot-globe` / `--shot-update` / `--shot-dock` / `--shot-security` 为 Electron 真实自检入口，日常使用无需关心。`--offline` 仅跑不依赖网络/桌面手势的用例，`--no-dock` 跳过会操作桌面的 `--shot-dock`。
 
 ## 🙏 致谢
 

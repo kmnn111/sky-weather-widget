@@ -152,7 +152,7 @@ const FX = (() => {
 
   function tick(t) {
     rafId = null;
-    if (!ctx || suspended || document.hidden) return;
+    if (!ctx || suspended || document.hidden || disposed) return;
     // 全部天气模式跟随屏幕刷新率（vsync）逐帧绘制，不隔帧、不锁帧
     ctx.clearRect(0, 0, W, H);
     const dpr = window.devicePixelRatio || 1;
@@ -244,7 +244,9 @@ const FX = (() => {
 
   /* ---------- 启停（隐藏/收起为小窗时暂停动画循环，省内存省电） ---------- */
   let suspended = false;
+  let disposed = false, onResize = null, onVis = null;
   function pump() {
+    if (disposed) return;
     const idle = suspended || document.hidden;
     if (idle && rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
     else if (!idle && rafId == null) rafId = requestAnimationFrame(tick);
@@ -255,9 +257,18 @@ const FX = (() => {
     canvas = canvasEl;
     ctx = canvas.getContext('2d');
     resize();
-    window.addEventListener('resize', () => { resize(); spawn(); });
-    document.addEventListener('visibilitychange', pump);
+    onResize = () => { resize(); spawn(); };
+    onVis = pump;
+    window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVis);
     pump();
+  }
+  function dispose() {
+    disposed = true;
+    if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
+    if (onResize) { window.removeEventListener('resize', onResize); onResize = null; }
+    if (onVis) { document.removeEventListener('visibilitychange', onVis); onVis = null; }
+    particles = [];
   }
 
   let spawned = false;
@@ -277,7 +288,7 @@ const FX = (() => {
     if (date) paintSky(date, group === 'clear' ? 'clear' : group);
   }
 
-  return { start, setMode, paintSky, placeCelestial, setSuspended };
+  return { start, setMode, paintSky, placeCelestial, setSuspended, dispose };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = FX;

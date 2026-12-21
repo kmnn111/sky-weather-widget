@@ -985,3 +985,17 @@ body.motion-quiet .pill-ribbon::after,
 #widget.scrolling #sun::after {
   animation: none !important;
 }
+/* system 档 + 系统减少动态效果：只停装饰动画（光晕呼吸 / 飞鸟 / 小窗流光 / 云层漂移 / 星空闪烁），
+   功能动画（雷达帧轮播、地球晨昏线、进度条、开关与面板过渡）全部保留。
+   注意：旧版曾把 .pill-ribbon::after 写成 .pill-ribbon::after 之外的拼写，这里保持一致。 */
+body.motion-reduced #sun::after,
+body.motion-reduced .sky-birds,
+body.motion-reduced .pill-ribbon::after,
+body.motion-reduced .clouds i,
+body.motion-reduced .g-halo,
+body.motion-reduced .g-rays,
+body.motion-reduced .g-star {
+  animation: none !important;
+}
+/* 首屏温度范围里的「日落/日出」整段不拆行（480px 实机目检：避免「日 / 落」拆成两行） */
+.now-sun { white-space: nowrap; }
