@@ -1001,11 +1001,11 @@ function createWindow() {
   if (!SHOT_MODE && !startDocked) bootSnapTimer = setTimeout(checkSnap, 1200);
 
   // 渲染进程报错输出到控制台，便于排查。
-  // Electron 33 起 console-message 改为事件对象携带 level/message（旧位置参数已弃用），
-  // 双签名兼容：两种形态都取到等级与文本，warning/error 恒不丢
-  win.webContents.on('console-message', (e, level, message) => {
-    const lv = level != null ? level : (e && e.level);
-    const msg = message != null ? message : String((e && e.message) || '');
+  // Electron 33+ 事件对象携带 level/message；Electron 45 起旧位置参数已弃用并会告警，
+  // 因此只声明单参数 e，避免触发 deprecated 警告（同时保留字符串/数字 level 兼容）。
+  win.webContents.on('console-message', (e) => {
+    const lv = e && e.level;
+    const msg = String((e && e.message) || '');
     const sev = typeof lv === 'number' ? lv
       : ({ verbose: 0, info: 1, warning: 2, error: 3 })[String(lv)] != null ? ({ verbose: 0, info: 1, warning: 2, error: 3 })[String(lv)] : 0;
     if (sev >= 2 || SHOT_MODE) console.log('[renderer]', msg);

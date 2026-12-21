@@ -72,13 +72,22 @@
 - 🖥 **多显示器吸顶记忆**：新增 `dockDisplayId + dockRelX`（相对位置）持久化，兼容旧 `dockX`（含负坐标）；DPI/分辨率变化按比例还原，显示器拔除落到最近屏并夹紧；撤销/最小化/显示桌面链路回归通过。
 - 🔗 **外链失败如实返回**：`ext:open` 改为等待 `shell.openExternal` 完成，成功才返回 `true`，拒绝/异常返回 `false`。
 - 📦 **OTA 一致性与签名闸**：`effectiveUpdateUrl` 只接受 HTTPS（本地调试 localhost http）；打包态强制读取 `app-update.yml` 的 `publisherName` 并执行 Authenticode 校验，缺失/不匹配拒绝安装；新增 `npm run build:release` 产出 ASCII 命名 `dist-gh/SkyWeather-Setup-x.y.z.exe(.blockmap) + latest.yml`，自动校验版本/文件名/path/sha512/size 一致；正式发布需 `CSC_LINK` + `SKY_PUBLISHER_NAME`，`--allow-unsigned` 仅供本地验证且产物不可发布。
-- 🌡 **真实 0 与缺值分离**：`Weather.isNum / numOrNull` 统一识别 `null/undefined/''/NaN/boolean`；`SkyUnits.temp(0)==='0°'`、缺值 `'--'`；修复能见度 `0m` 被 `|| 10000` 当 10km、HAQI 全缺报「优」、NaN 天气码显示雷雨、风速 0 显示 0 级、趋势图缺测被画成 0°C、气压/历史/洗车/晾晒/感冒/穿衣等缺测误判。
+- 🌡 **真实 0 与缺值分离**：`Weather.isNum / numOrNull` 统一识别 `null/undefined/''/NaN/boolean`；`SkyUnits.temp(0)==='0°'`、缺值 `'--'`；修复能见度 `0m` 被 `|| 10000` 当 10km、AQI 全缺报「优」、NaN 天气码显示雷雨、风速 0 显示 0 级、趋势图缺测被画成 0°C、气压/历史/洗车/晾晒/感冒/穿衣等缺测误判。
 - 🌍 **跨时区 / 极昼极夜 / 跨午夜 / 唤醒**：地球面板改用目标城市墙钟帧（`utc_offset_seconds`）：日出日落、当前时刻、昼长、倒计时与进度条均按目标城市当地时间，物理晨昏线仍用真实 UTC；修复日出前误显示「距日落」；极昼极夜/换城清空旧昼长与旧进度；归档查询改本地日历日加减（修复 UTC 日期偏一天、2/29 非法 end_date）；跨午夜滚今天/月历/相对日期并补刷新；睡眠唤醒补主题/早晚报/过期数据。
 - ⏱ **生命周期与轮询优化**：壁纸层 z 序轮询 100ms→200ms 且隐藏到托盘/最小化/非吸顶即停、显示/展开恢复、退出清表；地球 2s/30s/120s 定时器隐藏即清、显示重建、`dispose` 断开 observer；雷达模块隐藏/关闭即停帧定时；FX 支持 `dispose`；主进程 `before-quit` 统一清理更新/看门狗/轮询定时器。
 - 🎞 **动效三档（装饰/功能分离）**：恢复「跟随系统」选项并默认仍为「开启」；`system` 档在系统开启「减少动态效果」时只加 `motion-reduced`——停光晕/飞鸟/流光/云层/粒子/图标/卡面扫光/雷达扫掠等装饰动画，**保留雷达回波帧轮播、地球、进度条、开关与面板过渡等功能动画**；`off` 档才全静止。
 - 🎨 **UI 细节**：首屏「日落/日出」整段不拆行；风力卡副标题去掉重复等级、缺值显示 `--`；夜色关键文本对比度与滚动关模糊纳入离线探针断言。
 - 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（31 条）、`probe-regression.js`（21 条离线真实渲染回归）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
-- ⚡ **Electron 升级评估**：见下方「Electron 升级」章节（单独提交/单独回归，不混入本次稳定性修复）。
+- ⚡ **Electron 升级（独立提交）**：升级至 `electron ^45.1.0`（npm 解析为 45.8.2），适配 `console-message` 单参数事件对象与 `sendInputEvent` 的 `leftButtonDown` 修饰符；完整回归与打包产物自检通过，详见下方章节。
+
+### ⚡ Electron 升级（独立提交 · 兼容性评估与回归）
+
+- **升级路径**：`electron 33.4.11 → 45.8.2`（`package.json` 声明 `^45.1.0`，`package-lock.json` 已由 npm 实际解析更新）；`electron-builder 25.1.8`、`electron-updater 6.8.11`、`koffi 3.3.6`（N-API + `@koromix/koffi-win32-x64` 预编译可选包）、`lunar-javascript` 均正常加载。
+- **已适配的破坏性变化**：
+  - `webContents` 的 `console-message` 旧位置参数在 Electron 45 触发弃用警告并计划移除 → 主进程监听改为单参数事件对象 `(e) => e.level / e.message`（兼容字符串/数字等级）。
+  - `webContents.sendInputEvent` 在 Electron 45 不再识别旧修饰符 `isLeftButtonDown` → 自检/探针按主版本选择 `leftButtonDown`（≥45）或旧别名（≤33），真实鼠标事件链不受影响。
+- **回归结果**：升级后统一测试入口 `node scripts/run-tests.js all` 全量通过（单元 31、probe-cn 28、probe-geo 21、probe-net 7、probe-ext 33、probe-regression 21、`--shot` 30、`--shot-globe` 10、`--shot-dock` 15、`--shot-update` 2、`--shot-security` 7）；Electron 45 打包产物 `win-unpacked` 实跑 `--shot-security` 7/7 通过。
+- **已知变化/风险**：安装包体积因新 Electron 增至约 121MB（旧版约 87MB）；npm 12 默认拦截部分生命周期脚本，首次安装后若缺少 `node_modules/electron/dist` 需执行 `node node_modules/electron/install.js`；开发环境 Node 需 ≥22.12（Electron 45 的 `engines` 要求）；本机无代码签名证书，已签名 OTA 安装链路未做实机签名验证（仅验证未签名本地构建与发布者校验逻辑）。
 
 ## 🆕 v1.1.2 · Bug 修复 + GPU 合成层流畅度升级 + 全界面细节精修
 

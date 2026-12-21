@@ -29,7 +29,8 @@ function run(name, cmd, args, opts = {}) {
   if (r.stderr) process.stderr.write(r.stderr);
   const text = String(r.stdout || '') + '\n' + String(r.stderr || '');
   // 应用自检模式即使断言 FAIL 也以 app.exit(0) 收尾，必须同时检查输出里的 FAIL 行（不靠退出码假绿）
-  const hasFail = /\bFAIL\b/.test(text);
+  // probe-net 末尾说明行含「FAIL=可达但形状坏」字样，排除 FAILE= 这种说明文本，只匹配真正的断言 FAIL
+  const hasFail = /\bFAIL\b(?!\s*=)/.test(text);
   const ok = r.status === 0 && !hasFail && !r.error;
   results.push({ name, ok, code: r.status, signal: r.signal, hasFail });
   if (r.error && !ok) console.error(`[runner] ${name} error:`, r.error.message);
