@@ -76,7 +76,7 @@
           <div class="clock"><span id="clockHM">--:--</span><em class="clk-sec" id="clockSec">00</em></div>
           <div class="date-line" id="dateLine">正在加载…</div>
           <div class="lunar-line" id="lunarLine"></div>
-          <div class="src-line" id="srcLine" title="天气/空气质量：Open-Meteo · 地名：OpenStreetMap">正在获取数据…</div>
+          <div class="src-line" id="srcLine" tabindex="0" aria-describedby="srcPop" aria-expanded="false" title="天气/空气质量：Open-Meteo · 地名：OpenStreetMap">正在获取数据…</div>
         </div>
       </div>
 
@@ -248,6 +248,9 @@
       <span id="footText">天气数据 Open-Meteo · 地名 OpenStreetMap · 老黄历 lunar-javascript</span>
     </footer>
   </main>
+
+  <!-- 数据来源玻璃悬浮卡：悬停/聚焦「数据更新」行时显示实时分段来源（不占布局空间） -->
+  <div class="src-pop" id="srcPop" role="tooltip" aria-hidden="true"></div>
   </div>
 
   <!-- ======== 更新提醒横幅（显隐走 .show 类） ======== -->

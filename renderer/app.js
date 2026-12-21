@@ -180,6 +180,39 @@
     return uniq.join(' · ') || loc.name || '未知地点';
   }
 
+  /* ================= 数据来源悬浮卡 =================
+     天光玻璃浮层（不占布局、不新增窗口）：悬停/聚焦「数据更新」行显示各分段当前来源，
+     点击可固定，Esc/点击外部/滚动关闭；每次 renderHero（刷新/切城）同步更新内容。 */
+  const SRC_SEGMENTS = [
+    ['实况', 'current', 'live'],
+    ['7天预报', 'daily', 'daily'],
+    ['空气质量', 'air', 'air'],
+    ['逐时预报', 'hourly', 'hourly'],
+    ['分钟级降水', 'minutely', 'minutely'],
+    ['官方预警', 'alerts', 'alerts']
+  ];
+  let srcPopApi = null;
+  function renderSourcePopover(fu, stale) {
+    const pop = $('srcPop');
+    if (!pop) return;
+    const s = (state.data && state.data.sources) || null;
+    const rows = SRC_SEGMENTS.map(([label, key, tone]) => {
+      const raw = s && s[key] ? String(s[key]) : '';
+      const chips = raw
+        ? raw.split(' + ').filter(Boolean).map(v => `<span class="sp-chip">${esc(v)}</span>`).join('')
+        : '<span class="sp-none">暂无数据</span>';
+      return `<div class="sp-row"><div class="sp-label"><i class="sp-dot sp-${tone}"></i>${esc(label)}</div><div class="sp-src">${chips}</div></div>`;
+    }).join('');
+    const cityMeta = s && s.cnCode
+      ? `城市码 ${esc(String(s.cnCode))}${s.cnCity ? '（' + esc(String(s.cnCity)) + '）' : ''} · `
+      : '';
+    pop.innerHTML =
+      `<div class="sp-head"><span class="sp-title">数据来源</span><span class="sp-time">更新于 ${pad(fu.getHours())}:${pad(fu.getMinutes())}:${pad(fu.getSeconds())}</span></div>` +
+      `<div class="sp-sub${stale ? ' stale' : ''}">${stale ? '数据已过期，正在重试…' : '各分段最近一次成功获取的数据来源'}</div>` +
+      `<div class="sp-list">${rows}</div>` +
+      `<div class="sp-foot">${cityMeta}每次刷新实时更新 · 鼠标移开自动收起</div>`;
+  }
+
   function renderHero() {
     const w = state.data.weather;
     const c = w.current, d = w.daily;
@@ -258,9 +291,13 @@
     }
     const ageMin = state.fetchedAt ? (Date.now() - state.fetchedAt.getTime()) / 60000 : 0;
     const stale = ageMin > (Number(state.settings && state.settings.refreshMinutes) || 10) * 2;
-    $('srcLine').innerHTML = `数据更新 ${pad(fu.getHours())}:${pad(fu.getMinutes())}:${pad(fu.getSeconds())} · 来源 ${srcSum}` +
-      (stale ? ' · <span class="stale-tag">数据已过期，正在重试</span>' : '');
-    $('srcLine').title = srcTip;
+    const sl = $('srcLine');
+    sl.innerHTML = `<span class="src-text">数据更新 ${pad(fu.getHours())}:${pad(fu.getMinutes())}:${pad(fu.getSeconds())} · 来源 ${esc(srcSum)}` +
+      (stale ? ' · <span class="stale-tag">数据已过期，正在重试</span>' : '') + '</span>';
+    sl.dataset.tip = srcTip;
+    if (sl.dataset.popOpen !== '1') sl.title = srcTip; // 悬浮卡显示期间暂停原生 title，避免双提示
+    renderSourcePopover(fu, stale);
+    if (srcPopApi && srcPopApi.reposition) srcPopApi.reposition();
     // 页脚署名与 srcLine 同步消费 sources：曾硬编码「天气数据 Open-Meteo」，
     // 国内源合并后与 srcLine 自相矛盾（1.0.27 排查发现，同类显示 bug）
     if ($('footText')) $('footText').textContent = `天气数据 ${srcSum} · 地名 OpenStreetMap + Open-Meteo · 老黄历 lunar-javascript`;
@@ -938,6 +975,7 @@
   function applyDockState(s) {
     document.body.classList.toggle('docked', !!s.docked);
     document.body.classList.toggle('expanded', !!s.expanded);
+    if (s.docked && !s.expanded && srcPopApi) srcPopApi.close(true);
     if (s.docked && !s.expanded) renderPill();
     syncAnimationSuspend(); // 收起为小窗：粒子画布 + 昼夜地球逐帧循环一起挂起
     syncUiTimers();         // 收起态不看大窗，时钟/天空定时器同步停
@@ -1170,6 +1208,7 @@
 
   /* ================= 设置面板 ================= */
   function openPanel() {
+    if (srcPopApi) srcPopApi.close(true);
     $('settingsPanel').classList.add('open');
     renderLocList();
   }
@@ -1320,6 +1359,86 @@
     }
   }
 
+  /* ---------- 数据来源悬浮卡交互（悬停/聚焦显示，点击固定，Esc/点击外部/滚动关闭） ---------- */
+  function initSourcePopover() {
+    const line = $('srcLine'), pop = $('srcPop'), frame = $('frame');
+    if (!line || !pop) return;
+    let savedTitle = '';
+    const reposition = () => {
+      if (!pop.classList.contains('show')) return;
+      const tr = line.getBoundingClientRect();
+      const fr = (frame || document.documentElement).getBoundingClientRect();
+      const pw = pop.offsetWidth, ph = pop.offsetHeight;
+      const margin = 10;
+      let left = tr.right - pw;
+      left = Math.max(fr.left + margin, Math.min(left, fr.right - margin - pw));
+      let top = tr.bottom + 9;
+      let above = false;
+      if (top + ph > fr.bottom - margin) { top = tr.top - ph - 9; above = true; }
+      top = Math.max(fr.top + margin, top);
+      pop.style.left = Math.round(left - fr.left) + 'px';
+      pop.style.top = Math.round(top - fr.top) + 'px';
+      const ax = Math.max(18, Math.min(pw - 18, tr.left + tr.width / 2 - left));
+      pop.style.setProperty('--arrow-x', Math.round(ax) + 'px');
+      pop.classList.toggle('above', above);
+    };
+    const open = () => {
+      if (!line.dataset.tip && line.title) line.dataset.tip = line.title;
+      if (line.title) { savedTitle = line.title; line.removeAttribute('title'); }
+      line.dataset.popOpen = '1';
+      pop.classList.add('show');
+      pop.setAttribute('aria-hidden', 'false');
+      line.setAttribute('aria-expanded', 'true');
+      reposition();
+    };
+    const close = () => {
+      pop.classList.remove('show', 'above');
+      pop.setAttribute('aria-hidden', 'true');
+      line.setAttribute('aria-expanded', 'false');
+      delete line.dataset.popOpen;
+      if (line.dataset.tip) line.title = line.dataset.tip;
+      else if (savedTitle) line.title = savedTitle;
+      savedTitle = '';
+    };
+    const onEnter = () => open();
+    const onLeave = () => close(); // 纯悬停：鼠标离开立即收起，不需要点击
+    const onFocus = () => open();
+    const onBlur = () => close();
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const onScroll = () => { if (pop.classList.contains('show')) close(); };
+    const onWinBlur = () => close();
+    line.addEventListener('mouseenter', onEnter);
+    line.addEventListener('mouseleave', onLeave);
+    line.addEventListener('focus', onFocus);
+    line.addEventListener('blur', onBlur);
+    line.addEventListener('keydown', onKey);
+    window.addEventListener('blur', onWinBlur);
+    window.addEventListener('resize', reposition);
+    const widget = $('widget');
+    if (widget) {
+      widget.addEventListener('scroll', onScroll, { passive: true });
+      widget.addEventListener('wheel', onScroll, { passive: true });
+    }
+    srcPopApi = { reposition, close };
+    cleanupFns.push(() => {
+      line.removeEventListener('mouseenter', onEnter);
+      line.removeEventListener('mouseleave', onLeave);
+      line.removeEventListener('focus', onFocus);
+      line.removeEventListener('blur', onBlur);
+      line.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', onWinBlur);
+      window.removeEventListener('resize', reposition);
+      if (widget) {
+        widget.removeEventListener('scroll', onScroll);
+        widget.removeEventListener('wheel', onScroll);
+      }
+      pop.classList.remove('show', 'above');
+      pop.setAttribute('aria-hidden', 'true');
+      line.setAttribute('aria-expanded', 'false');
+      delete line.dataset.popOpen;
+      srcPopApi = null;
+    });
+  }
   /* ================= 事件绑定 ================= */
   function paintUiIcons() {
     document.querySelectorAll('[data-ui]').forEach(el => {
@@ -1495,6 +1614,7 @@
       state.calY = now.getFullYear(); state.calM = now.getMonth() + 1;
       renderAlmanac();
     });
+    initSourcePopover();
   }
 
   let searchSeq = 0;

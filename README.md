@@ -67,6 +67,7 @@
 - 修复 Living Sky 改版后 `.hero-top` 仍继承旧版避让右上按钮的 `margin-right: 116px`（及 ≤430px 的 100px 规则），导致首屏右侧空出一大块、左侧天气文案被压窄后「局部多云」拆成两行、温度范围折行的问题；现首屏中段占满整行，右列与左列底边对齐，时钟/日期/农历/来源不再挤压左栏。
 - 天况词（如「局部多云」「雷阵雨伴冰雹」）锁定不拆行；右列允许安全收缩并在来源过长时省略，来源行最大宽度由 195px 调整为 250px，首屏高度由 ~392px 收紧到 ~350px。
 - 新增 `probe-regression.js` 布局回归断言 `hero-layout-no-squeeze`（验证 `hero-top` 占满整行、长天况/宽温度范围单行、左栏不被压缩、来源行≥230px）。
+- 📡 **数据来源玻璃悬浮卡**：鼠标悬停 / 键盘聚焦「数据更新 … · 来源 …」行，在天光玻璃浮层中实时显示六段数据来源（实况 / 7天预报 / 空气质量 / 逐时预报 / 分钟级降水 / 官方预警），按来源拆成胶囊并带分段色点；**悬停即显、鼠标移出立即收起（无需点击）**，键盘失焦 / Esc / 滚动也会收起；夜色自动切换深靛配色，不新增窗口、不占布局；回归断言 `source-popover` 覆盖显示、圆角窗内定位、悬停移出与失焦关闭路径。
 
 ## 🛡 v1.1.3（待发布，未推送 OTA）· 全面代码审计与稳定性加固
 
@@ -83,7 +84,7 @@
 - ⏱ **生命周期与轮询优化**：壁纸层 z 序轮询 100ms→200ms 且隐藏到托盘/最小化/非吸顶即停、显示/展开恢复、退出清表；地球 2s/30s/120s 定时器隐藏即清、显示重建、`dispose` 断开 observer；雷达模块隐藏/关闭即停帧定时；FX 支持 `dispose`；主进程 `before-quit` 统一清理更新/看门狗/轮询定时器。
 - 🎞 **动效三档（装饰/功能分离）**：恢复「跟随系统」选项并默认仍为「开启」；`system` 档在系统开启「减少动态效果」时只加 `motion-reduced`——停光晕/飞鸟/流光/云层/粒子/图标/卡面扫光/雷达扫掠等装饰动画，**保留雷达回波帧轮播、地球、进度条、开关与面板过渡等功能动画**；`off` 档才全静止。
 - 🎨 **UI 细节**：首屏「日落/日出」整段不拆行；风力卡副标题去掉重复等级、缺值显示 `--`；夜色关键文本对比度与滚动关模糊纳入离线探针断言。
-- 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（31 条）、`probe-regression.js`（23 条离线真实渲染回归，含首屏布局/跨午夜/睡眠唤醒）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
+- 🧪 **统一测试入口与回归**：新增 `npm test`（`unit` / `probes` / `e2e` / `--offline` / `--no-dock`），新增 `tests/unit/*.test.js`（31 条）、`probe-regression.js`（24 条离线真实渲染回归，含首屏布局/来源悬浮卡/跨午夜/睡眠唤醒）、`--shot-security`（7 条 IPC 安全/生命周期）；既有 `probe-*` 与 `--shot*` 全部保留并实跑通过。
 - ⚡ **Electron 升级（独立提交）**：升级至 `electron ^45.1.0`（npm 解析为 45.8.2），适配 `console-message` 单参数事件对象与 `sendInputEvent` 的 `leftButtonDown` 修饰符；完整回归与打包产物自检通过，详见下方章节。
 
 ### ⚡ Electron 升级（独立提交 · 兼容性评估与回归）
@@ -92,7 +93,7 @@
 - **已适配的破坏性变化**：
   - `webContents` 的 `console-message` 旧位置参数在 Electron 45 触发弃用警告并计划移除 → 主进程监听改为单参数事件对象 `(e) => e.level / e.message`（兼容字符串/数字等级）。
   - `webContents.sendInputEvent` 在 Electron 45 不再识别旧修饰符 `isLeftButtonDown` → 自检/探针按主版本选择 `leftButtonDown`（≥45）或旧别名（≤33），真实鼠标事件链不受影响。
-- **回归结果**：升级后统一测试入口 `node scripts/run-tests.js all` 全量通过（单元 31、probe-cn 28、probe-geo 21、probe-net 7、probe-ext 33、probe-regression 23、`--shot` 30、`--shot-globe` 10、`--shot-dock` 15、`--shot-update` 2、`--shot-security` 7）；Electron 45 打包产物 `win-unpacked` 实跑 `--shot-security` 7/7 通过。
+- **回归结果**：升级后统一测试入口 `node scripts/run-tests.js all` 全量通过（单元 31、probe-cn 28、probe-geo 21、probe-net 7、probe-ext 33、probe-regression 24、`--shot` 30、`--shot-globe` 10、`--shot-dock` 15、`--shot-update` 2、`--shot-security` 7）；Electron 45 打包产物 `win-unpacked` 实跑 `--shot-security` 7/7 通过。
 - **已知变化/风险**：安装包体积因新 Electron 增至约 121MB（旧版约 87MB）；npm 12 默认拦截部分生命周期脚本，首次安装后若缺少 `node_modules/electron/dist` 需执行 `node node_modules/electron/install.js`；开发环境 Node 需 ≥22.12（Electron 45 的 `engines` 要求）；本机无代码签名证书，已签名 OTA 安装链路未做实机签名验证（仅验证未签名本地构建与发布者校验逻辑）。
 
 ## 🆕 v1.1.2 · Bug 修复 + GPU 合成层流畅度升级 + 全界面细节精修
@@ -217,7 +218,14 @@ npm test           # 统一回归入口：单元 + 现有 probe + 离线渲染�
 
 > 用 GitHub Release 作更新源时资产名必须 ASCII：`SkyWeather-Setup-x.y.z.exe`（中文文件名在 `/releases/latest/download/` 直链下会 404）。`build:release` 固定输出 ASCII 三件套并自动校验 `latest.yml` 的 version/url/path/sha512/size 与安装包逐项一致，不一致直接失败。
 >
-> **发布者签名（v1.1.3 起强制）**：客户端打包态会读取 `app-update.yml` 的 `publisherName` 并校验下载安装包的 Authenticode 签名；缺失指纹或签名不匹配一律拒绝安装。正式构建必须设置 `CSC_LINK`、`CSC_KEY_PASSWORD` 与 `SKY_PUBLISHER_NAME`（证书主题 CN 或完整 DN，如 `CN=SkyWeather Studio, O=...`）。仅本地验证打包链路可用 `node scripts/build-release.js --allow-unsigned`，其未签名产物**不可用于 Release / OTA**。
+> **发布者签名（v1.1.3 起强制）**：客户端打包态会读取 `app-update.yml` 的 `publisherName` 并校验下载安装包的 Authenticode 签名；缺失指纹或签名不匹配一律拒绝安装。正式构建必须设置证书与 `SKY_PUBLISHER_NAME`（证书 Subject CN 或完整 DN，如 `CN=SkyWeather Studio, O=...`）。仅本地验证打包链路可用 `node scripts/build-release.js --allow-unsigned`，其未签名产物**不可用于 Release / OTA**。
+>
+> **签名接入方式（三选一，`SKY_PUBLISHER_NAME` 必填且需与证书 Subject 匹配）**：
+> 1. **PFX/Base64 文件**：`CSC_LINK`（或 `WIN_CSC_LINK`）指向 `.pfx` 路径或 Base64，`CSC_KEY_PASSWORD` 为私钥密码；
+> 2. **Windows 证书存储 / 硬件令牌（EV）**：证书安装到本机证书存储后，设置 `SKY_CERT_SUBJECT`（证书 Subject 关键字）或 `SKY_CERT_SHA1`（证书指纹）；
+> 3. **Azure Trusted Signing（云签名）**：设置 `SKY_AZURE_ENDPOINT`、`SKY_AZURE_ACCOUNT`、`SKY_AZURE_PROFILE`，并按 Azure Identity 文档配置 `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET`（或联邦凭据）。
+>
+> **证书获取渠道**：商业 OV/EV 代码签名证书（DigiCert、Sectigo、GlobalSign、SSL.com 等；2023 年起 OV/EV 私钥须存硬件令牌或云 HSM，优先选支持 CI 的云签名/HSM 方案）；Microsoft **Azure Trusted Signing**（按月订阅的云签名，需通过主体资质审核）；开源项目可评估 **SignPath Foundation**（合资格 OSS 免费签名服务）或 Certum 开源代码签名证书。个人/组织需完成 CA 的主体实名/KYC 审核；证书 Subject 的 CN（或完整 DN）填入 `SKY_PUBLISHER_NAME` 并写入 `app-update.yml`，客户端据此验签。
 
 用户端两种接入方式：
 

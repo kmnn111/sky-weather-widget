@@ -22,12 +22,26 @@ const pkg = require(path.join(root, 'package.json'));
 const allowUnsigned = process.argv.includes('--allow-unsigned');
 const outDir = path.join(root, 'dist-gh');
 const publisher = String(process.env.SKY_PUBLISHER_NAME || '').trim();
+const cscLink = String(process.env.WIN_CSC_LINK || process.env.CSC_LINK || '').trim();
+const certSubject = String(process.env.SKY_CERT_SUBJECT || process.env.CSC_NAME || '').trim();
+const certSha1 = String(process.env.SKY_CERT_SHA1 || '').trim();
+const azureConfig = (process.env.SKY_AZURE_ENDPOINT || process.env.SKY_AZURE_ACCOUNT || process.env.SKY_AZURE_PROFILE)
+  ? {
+      endpoint: String(process.env.SKY_AZURE_ENDPOINT || '').trim(),
+      codeSigningAccountName: String(process.env.SKY_AZURE_ACCOUNT || '').trim(),
+      certificateProfileName: String(process.env.SKY_AZURE_PROFILE || '').trim()
+    }
+  : null;
+const hasSigningSource = !!(cscLink || certSubject || certSha1 || azureConfig);
 
 function die(msg) { console.error('[release] ERROR:', msg); process.exit(1); }
 
 if (!allowUnsigned) {
-  if (!process.env.CSC_LINK) die('缺少代码签名证书环境变量 CSC_LINK（正式发布必须签名；本地验证可加 --allow-unsigned）');
+  if (!hasSigningSource) die('缺少代码签名配置：请设置 CSC_LINK/WIN_CSC_LINK（PFX/Base64），或 SKY_CERT_SUBJECT / SKY_CERT_SHA1（Windows 证书存储/硬件令牌），或 SKY_AZURE_ENDPOINT + SKY_AZURE_ACCOUNT + SKY_AZURE_PROFILE（Azure Trusted Signing）；本地验证可加 --allow-unsigned');
   if (!publisher) die('缺少 SKY_PUBLISHER_NAME（证书 CN 或完整 DN，用于 app-update.yml 的 publisherName 运行时验签）');
+  if (azureConfig && !(azureConfig.endpoint && azureConfig.codeSigningAccountName && azureConfig.certificateProfileName)) {
+    die('Azure Trusted Signing 配置不完整：需同时设置 SKY_AZURE_ENDPOINT、SKY_AZURE_ACCOUNT、SKY_AZURE_PROFILE');
+  }
 }
 
 async function authenticode(file) {
@@ -51,6 +65,17 @@ async function main() {
     // electron-builder 25 的 publish.publisherName 是 string[]（不是字符串）
     publish: [{ ...pkg.build.publish[0], ...(publisher ? { publisherName: [publisher] } : {}) }]
   };
+  // 签名方式：PFX/Base64（CSC_LINK 由 electron-builder 原生读取）/ Windows 证书存储 / Azure Trusted Signing
+  config.win = { ...pkg.build.win };
+  if (azureConfig) {
+    config.win.azureSignOptions = azureConfig;
+  } else if (certSubject || certSha1) {
+    config.win.signtoolOptions = {
+      ...(pkg.build.win.signtoolOptions || {}),
+      ...(certSubject ? { certificateSubjectName: certSubject } : {}),
+      ...(certSha1 ? { certificateSha1: certSha1 } : {})
+    };
+  }
   console.log('[release] electron-builder target=nsis x64 version=' + pkg.version + ' out=' + outDir);
   // 用 CLI + 临时完整配置（--publish never）：避免 JS API 与 package.json build 字段合并时的 schema 差异
   const tmpConfig = path.join(os.tmpdir(), `sky-release-config-${process.pid}.json`);

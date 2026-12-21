@@ -103,7 +103,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('settings:get', () => settingsDb);
   ipcMain.handle('settings:update', (_e, patch) => Object.assign(settingsDb, patch || {}));
   ipcMain.handle('weather:get', () => ({ weather: fx.weather, air: fx.air, fetchedAt: Date.now(),
-    sources: { current: 'Open-Meteo', daily: 'Open-Meteo', air: 'Open-Meteo', hourly: 'Open-Meteo', minutely: 'Open-Meteo' }, cnAlerts: [], cnZs: null }));
+    sources: { current: '中国天气网', daily: 'itboy 聚合', air: 'itboy 聚合 + Open-Meteo', hourly: 'Open-Meteo', minutely: 'Open-Meteo', alerts: '中国天气网', cnCity: '测试城', cnCode: '101210403' }, cnAlerts: [], cnZs: null }));
   ipcMain.handle('weather:archive', () => null);
   ipcMain.handle('radar:frames', () => fx.meta);
   ipcMain.handle('city:current', () => null);
@@ -224,6 +224,48 @@ app.whenReady().then(async () => {
     check('hero-layout-no-squeeze', heroLayout.marginRight === '0px' && heroLayout.topFill > 0.95 && heroLayout.condLines === 1 &&
       heroLayout.condWhiteSpace === 'nowrap' && heroLayout.rangeLines === 1 && heroLayout.nowW >= 170 && heroLayout.srcW >= 230, heroLayout);
 
+    /* 2a2. 数据来源悬浮卡：悬停/聚焦显示分段来源、不超出圆角窗、鼠标移出立即收起（无点击固定）、失焦/Esc 关闭 */
+    const spop = JSON.parse(await js(`(async () => {
+      const line = document.getElementById('srcLine'), pop = document.getElementById('srcPop');
+      const frame = document.getElementById('frame').getBoundingClientRect();
+      const beforeTitle = line.title;
+      // 隐藏窗口（show:false）下 Chromium 不推进合成器过渡，测试态临时禁过渡以读取终态样式
+      document.body.classList.add('motion-quiet');
+      line.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+      await new Promise(r => setTimeout(r, 80));
+      const pr = pop.getBoundingClientRect();
+      const pcs = getComputedStyle(pop);
+      const diag = { cls: pop.className, aria: pop.getAttribute('aria-hidden'), vis: pcs.visibility, op: pcs.opacity };
+      const shown = pop.classList.contains('show') && pop.getAttribute('aria-hidden') === 'false' && pcs.visibility === 'visible' && Number(pcs.opacity) > 0.5;
+      const inFrame = pr.left >= frame.left - 1 && pr.right <= frame.right + 1 && pr.top >= frame.top - 1 && pr.bottom <= frame.bottom + 1;
+      const titleDuring = line.title;
+      const rows = pop.querySelectorAll('.sp-row').length;
+      const chips = [...pop.querySelectorAll('.sp-chip')].map(e => e.textContent);
+      const labels = [...pop.querySelectorAll('.sp-label')].map(e => e.textContent.trim());
+      line.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+      const hiddenAfterLeave = !pop.classList.contains('show') && pop.getAttribute('aria-hidden') === 'true' && line.title === beforeTitle;
+      // 点击不再固定：悬停后点击，鼠标移出仍然立即收起
+      line.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+      line.click();
+      line.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+      const hiddenAfterClickLeave = !pop.classList.contains('show');
+      line.dispatchEvent(new FocusEvent('focus'));
+      const focusShown = pop.classList.contains('show');
+      line.dispatchEvent(new FocusEvent('blur'));
+      const hiddenAfterBlur = !pop.classList.contains('show');
+      line.dispatchEvent(new FocusEvent('focus'));
+      line.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const closedEsc = !pop.classList.contains('show');
+      document.body.classList.remove('motion-quiet');
+      return JSON.stringify({ shown, diag, inFrame, rows, chips, labels, titleDuring, hiddenAfterLeave, hiddenAfterClickLeave, focusShown, hiddenAfterBlur, closedEsc,
+        pr: { l: Math.round(pr.left), r: Math.round(pr.right), t: Math.round(pr.top), b: Math.round(pr.bottom) },
+        frame: { l: Math.round(frame.left), r: Math.round(frame.right), t: Math.round(frame.top), b: Math.round(frame.bottom) } });
+    })()`));
+    check('source-popover', spop.shown && spop.inFrame && spop.rows === 6 && spop.titleDuring === '' &&
+      spop.chips.includes('中国天气网') && spop.chips.includes('itboy 聚合') && spop.chips.includes('Open-Meteo') &&
+      spop.labels.join(',') === '实况,7天预报,空气质量,逐时预报,分钟级降水,官方预警' &&
+      spop.hiddenAfterLeave && spop.hiddenAfterClickLeave && spop.focusShown && spop.hiddenAfterBlur && spop.closedEsc, spop);
+
     /* 2b. 跨午夜滚动 + 睡眠唤醒补主题（模拟钩子，不改系统时钟） */
     const roll = JSON.parse(await js(`(() => {
       const d = new Date();
@@ -341,8 +383,11 @@ app.whenReady().then(async () => {
     })()`));
     check('ui-no-text-overflow', overflow.bad.length === 0 && !overflow.docOverflow && overflow.sunRects === 1, overflow);
 
-    const contrastRes = JSON.parse(await js(`(() => {
+    const contrastRes = JSON.parse(await js(`(async () => {
+      // 隐藏窗口不推进 CSS 过渡：测夜色终态前临时禁过渡，避免量到过渡起始色
+      document.body.classList.add('motion-quiet');
       document.body.classList.add('night');
+      await new Promise(r => setTimeout(r, 30));
       const parse = s => { const m = /rgba?\\(([^)]+)\\)/.exec(s || ''); if (!m) return null; const a = m[1].split(',').map(Number); return { r: a[0], g: a[1], b: a[2], a: a.length > 3 ? a[3] : 1 }; };
       const blend = (fg, bg) => [fg.r * fg.a + bg[0] * (1 - fg.a), fg.g * fg.a + bg[1] * (1 - fg.a), fg.b * fg.a + bg[2] * (1 - fg.a)];
       const lum = c => { const s = c.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2]; };
@@ -364,6 +409,7 @@ app.whenReady().then(async () => {
         res.push({ sel, r: +r.toFixed(2), min, ok: r >= min, color: getComputedStyle(el).color });
       }
       document.body.classList.remove('night');
+      document.body.classList.remove('motion-quiet');
       return JSON.stringify(res);
     })()`));
     const contrastBad = contrastRes.filter(x => !x.ok);
