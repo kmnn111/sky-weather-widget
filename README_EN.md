@@ -115,7 +115,7 @@ Built-in Windows widgets are fragmented and dated; phone weather apps require yo
 
 ## 🚀 Quick Start
 
-1. Download **`SkyWeather-Setup-1.1.4.exe`** from [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) (Windows 10/11 x64, NSIS installer with selectable directory and shortcuts).
+1. Download **`SkyWeather-Setup-1.1.5.exe`** from [Releases](https://github.com/kmnn111/sky-weather-widget/releases/latest) (Windows 10/11 x64, NSIS installer with selectable directory and shortcuts).
 2. Launch the app; it stays in the system tray. Close (`×`) hides to tray — quit via tray menu or Settings.
 3. Auto-locate via IP by default, or click the location pill to search any city / district.
 4. Drag the window to the top edge of a screen to collapse into the temperature pill; drag away to restore.
@@ -130,6 +130,7 @@ Built-in Windows widgets are fragmented and dated; phone weather apps require yo
 | Segment / Capability | Source | Notes |
 | :--- | :--- | :--- |
 | Current / official alerts / lifestyle indices | China Weather (d1 / toy1) | China-first; parsed from `dataSK / alarmDZ / dataZS` |
+| Pollen allergy (domestic qualitative fallback) | China Weather (`dataZS` allergy index) | When Open-Meteo pollen has no valid values, shows `ag_hint` level and `ag_des_s` advice; never disguised as numeric `particles/m³` bars |
 | 7-day forecast / sunrise-sunset / PM | itboy aggregation | Date-aligned merge over Open-Meteo |
 | Hourly / minute precipitation / UV / pollen / archive | Open-Meteo | Fallback for fields without domestic keyless APIs |
 | Air quality | Open-Meteo Air Quality + domestic PM | China AQI (GB 3095-2012) computed locally; missing data never faked |
@@ -139,6 +140,7 @@ Built-in Windows widgets are fragmented and dated; phone weather apps require yo
 | Perpetual calendar / holidays | lunar-javascript | Lunar dates, solar terms and statutory holiday marks |
 
 - **Fallback chain**: domestic failure → Open-Meteo; Open-Meteo weather failure → domestic current/7-day still render; all fail → same-location last-good data marked stale.
+- **Pollen allergy fallback**: Open-Meteo pollen concentrations take priority (alder / birch / grass / ragweed; any valid subset renders). When the region has no pollen values, the China Weather `dataZS` allergy index is shown qualitatively (`ag_hint` level + `ag_des_s` advice). When neither exists, the card distinguishes "no pollen monitoring coverage" from "pollen data unavailable".
 - **Null vs true zero**: `null / undefined / NaN` render `--` or "暂无数据", clearly separated from real `0°C / 0mm / 0% / 0m visibility`.
 - **Privacy**: no account, no telemetry; settings stay locally in Electron `userData` (`settings.json` + `.bak`). Requests go only to the public sources above.
 
@@ -216,7 +218,7 @@ Ensure GitHub is reachable, or set a custom HTTPS update URL. If you are on v1.1
 <details>
 <summary><strong>5. Why do sources disagree slightly?</strong></summary>
 
-Domestic sources (China Weather / itboy) supply current, 7-day and alerts; Open-Meteo supplies hourly, minute precipitation, UV, pollen and archive. Models and update times differ; hover the source line for per-segment attribution. For safety decisions, follow official local meteorological alerts.
+Domestic sources (China Weather / itboy) supply current, 7-day and alerts; Open-Meteo supplies hourly, minute precipitation, UV, pollen and archive. When Open-Meteo pollen has no coverage, the China Weather `dataZS` allergy index provides a qualitative fallback. Models and update times differ; hover the source line for per-segment attribution. For safety decisions, follow official local meteorological alerts.
 </details>
 
 ---
@@ -236,7 +238,7 @@ sky-weather-widget/
 ├── tests/unit/                # offline node:test regression
 ├── probe-*.js                 # cn / geo / net / ext / offline regression probes
 ├── scripts/                   # unified test runner & unsigned release builder
-└── package.json               # v1.1.4 · Electron ^45.1.0
+└── package.json               # v1.1.5 · Electron ^45.1.0
 ```
 
 ---
@@ -244,7 +246,7 @@ sky-weather-widget/
 ## 🙏 Credits & License
 
 - [Open-Meteo](https://open-meteo.com/) — forecast, air quality, pollen and archive APIs
-- [China Weather](http://www.weather.com.cn/) & [itboy](http://t.weather.itboy.net/) — domestic observations, forecast, alerts and lifestyle indices
+- [China Weather](http://www.weather.com.cn/) & [itboy](http://t.weather.itboy.net/) — domestic observations, forecast, alerts, allergy index and lifestyle indices
 - [OpenStreetMap Nominatim](https://nominatim.org/) — place search and reverse geocoding
 - [RainViewer](https://www.rainviewer.com/) — radar frames; Amap — satellite basemap tiles
 - [lunar-javascript](https://github.com/6tail/lunar-javascript) — lunar calendar and holiday data

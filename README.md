@@ -167,7 +167,7 @@
 
 前往 [**Releases 页面**](https://github.com/kmnn111/sky-weather-widget/releases/latest) 下载最新版本：
 
-- **`SkyWeather-Setup-1.1.4.exe`**：Windows 10 / 11 x64 安装包（NSIS，可选安装目录，创建桌面与开始菜单快捷方式）。
+- **`SkyWeather-Setup-1.1.5.exe`**：Windows 10 / 11 x64 安装包（NSIS，可选安装目录，创建桌面与开始菜单快捷方式）。
 
 > [!NOTE]
 > 本项目当前采用**无代码签名构建**，Windows SmartScreen 首次运行可能提示「Windows 已保护你的电脑」——点击「更多信息 → 仍要运行」即可；OTA 完整性依赖 `latest.yml` 的 SHA-512 与大小校验。
@@ -194,6 +194,7 @@
 | 分段 / 能力 | 数据来源 | 说明 |
 | :--- | :--- | :--- |
 | 实况 / 官方预警 / 生活指数 | 中国天气网（d1 / toy1） | 国内优先；`dataSK / alarmDZ / dataZS` 解析 |
+| 花粉过敏（国内定性兜底） | 中国天气网（`dataZS` 过敏指数） | Open-Meteo 花粉无有效数值时展示 `ag_hint` 等级与 `ag_des_s` 建议，仅作定性提示，不伪装成 `粒/m³` 数值 |
 | 7 天预报 / 日出日落 / 空气 PM | itboy 天气聚合 | 国内补充源，与 Open-Meteo 按日期对齐覆盖 |
 | 逐时 / 分钟级 / UV / 花粉 / 历史归档 | Open-Meteo | 国内无免密钥字段的海外补充源；失败自动降级 |
 | 空气质量完整分项 | Open-Meteo Air Quality + 国内 PM | 中国 AQI（GB 3095-2012）本地计算，缺失不误报 |
@@ -203,6 +204,7 @@
 | 万年历 / 节假日 | lunar-javascript | 农历、宜忌、节气、法定节假日「休 / 班」 |
 
 - **降级链路**：国内源失败 → 自动回落 Open-Meteo；Open-Meteo 天气失败 → 国内实况/7天仍可单独成图；全部失败 → 同地点上一份好数据带「已过期」标记续用。
+- **花粉过敏兜底**：优先展示 Open-Meteo 花粉浓度（桤木 / 桦树 / 草 / 豚草，任意有效子集均可渲染）；该区域无花粉数值时回退中国天气网 `dataZS` 过敏指数（极不易发～极易发 + 防护建议，仅定性展示）；两者皆无时区分「该地区暂无花粉监测 / 暂无覆盖」与「花粉数据暂不可用 / 数据缺失」。
 - **缺测与真实零值**：`null / undefined / NaN` 统一显示 `--` 或「暂无数据」，与真实 `0°C / 0mm / 0% / 0m 能见度` 严格区分，不伪造数据。
 - **隐私**：无账号体系、无遥测上报；所有配置保存在本地 Electron `userData` 目录（`settings.json` + `.bak` 备份），天气/地名/雷达仅向上述公开数据源发起请求。
 
@@ -316,7 +318,7 @@ node scripts/run-tests.js e2e --offline # 不依赖网络与桌面手势（离�
 <details>
 <summary><strong>5. 天气数据准不准？多个来源为什么数字略有差异？</strong></summary>
 
-实况 / 7 天 / 官方预警优先采用国内源（中国天气网、itboy 聚合），逐时 / 分钟级降水 / UV / 花粉 / 历史气候由 Open-Meteo 补充；不同气象模型的观测点与更新时间不同，界面会按分段如实标注来源，并在悬浮卡中给出每段明细。涉及出行与安全决策时请以当地气象台官方预警为准。
+实况 / 7 天 / 官方预警优先采用国内源（中国天气网、itboy 聚合），逐时 / 分钟级降水 / UV / 花粉 / 历史气候由 Open-Meteo 补充；Open-Meteo 花粉无覆盖时使用中国天气网 `dataZS` 过敏指数做定性兜底。不同气象模型的观测点与更新时间不同，界面会按分段如实标注来源，并在悬浮卡中给出每段明细。涉及出行与安全决策时请以当地气象台官方预警为准。
 
 </details>
 
@@ -354,7 +356,7 @@ sky-weather-widget/
 ├── scripts/run-tests.js       # 统一测试入口（npm test）
 ├── scripts/build-release.js   # 无签名 ASCII 发布三件套 + latest.yml 校验
 ├── fake-ota-server.js         # 本地假 OTA 源（更新链路自检）
-└── package.json               # v1.1.4 · Electron ^45.1.0
+└── package.json               # v1.1.5 · Electron ^45.1.0
 ```
 
 ---
@@ -362,7 +364,7 @@ sky-weather-widget/
 ## 🙏 致谢与协议
 
 - [Open-Meteo](https://open-meteo.com/) — 逐时 / 分钟级 / 空气质量 / 花粉 / 历史归档开放天气 API
-- [中国天气网](http://www.weather.com.cn/) & [itboy 天气聚合](http://t.weather.itboy.net/) — 国内实况、预报、预警与生活指数
+- [中国天气网](http://www.weather.com.cn/) & [itboy 天气聚合](http://t.weather.itboy.net/) — 国内实况、预报、预警、过敏指数与生活指数
 - [OpenStreetMap Nominatim](https://nominatim.org/) — 地名搜索与逆地理编码
 - [RainViewer](https://www.rainviewer.com/) — 降水雷达回波帧
 - 高德地图 — 雷达卡卫星底图瓦片

@@ -14,11 +14,13 @@
 
 const UA = 'SkyWeatherWidget/1.0 (Windows desktop widget)';
 
-/* ---------------- HTTP 抓取：网络层失败自动重试一次 ----------------
+/* ---------------- HTTP 抓取：幂等 GET 自动重试一次 ----------------
    长时间驻留（开机自启）后 undici 连接池里的旧 socket 可能已失效，
    下一次请求会抛 TypeError "fetch failed"（cause: ECONNRESET/ECONNREFUSED 等），
    重试一次即可换新连接恢复——这正是「搜索偶发失败、再点一次就好」的根因。
-   HTTP 状态码错误（429 限流等）与超时中断不重试，避免加重服务端负担或拖长等待。 */
+   除网络异常外，可重试的瞬时失败（HTTP 5xx / 429 限流 / 超时 AbortError）
+   也带短退避（500–800ms）重试一次；404 等确定性 4xx 不重试。
+   调用方显式传 tries=1 时仍保持单发语义（如 toy1 外层自行处理重试）。 */
 const got = async (u, ms = 12000, opts = {}, tries = 2) => {
   let lastErr;
   for (let i = 0; i < tries; i++) {
@@ -28,7 +30,11 @@ const got = async (u, ms = 12000, opts = {}, tries = 2) => {
       const r = await fetch(u, { signal: ctrl.signal, headers: { 'User-Agent': UA, ...(opts.headers || {}) } });
       // 超时必须覆盖「读响应体」阶段：只拿到响应头就 clearTimeout，
       // 遇到半开连接/slowloris 会让 body 永久悬挂、Promise 永不 settle（天气转圈）。
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) {
+        const err = new Error('HTTP ' + r.status);
+        err.status = r.status;
+        throw err;
+      }
       let out;
       if (opts.text) out = await r.text();
       else if (opts.gbk) out = new TextDecoder('gbk').decode(Buffer.from(await r.arrayBuffer()));
@@ -38,9 +44,16 @@ const got = async (u, ms = 12000, opts = {}, tries = 2) => {
     } catch (e) {
       clearTimeout(t);
       lastErr = e;
-      const isNet = !!(e && e.cause) && e.name !== 'AbortError' && !/^HTTP /.test(String(e.message || ''));
-      if (!isNet || i >= tries - 1) throw e;
-      await new Promise(res => setTimeout(res, 350));   // 短暂退避后换新连接重试
+      const msg = String((e && e.message) || '');
+      const m = /^HTTP (\d+)/.exec(msg);
+      const status = Number(e && e.status) || (m ? Number(m[1]) : 0);
+      const isAbort = !!(e && (e.name === 'AbortError' || e.name === 'TimeoutError'));
+      const isNet = !!(e && e.cause) && !isAbort && !status;
+      const isHttpRetry = status === 429 || (status >= 500 && status <= 599);
+      const retryable = isNet || isAbort || isHttpRetry;
+      if (!retryable || i >= tries - 1) throw e;
+      // 网络换新连接 350ms；限流/5xx/超时稍长（500–800ms）让对端喘口气
+      await new Promise(res => setTimeout(res, isNet ? 350 : 650));
     }
   }
   throw lastErr;
@@ -217,6 +230,28 @@ function rankPlaces(list, q, opts = {}) {
   return out;
 }
 
+/* ---------------- 国内城市码回填 ----------------
+   toy1 searchCityMeta 返回 meta.code（9 位城市码）时，把 code 回填到名称匹配的
+   搜索候选上，前端保存地点后即可直接持久化 code，无需每次启动/缓存过期重查 toy1。
+   同名异地（如安徽/广东的小村 vs 浙江慈溪）若双方都有省级信息且冲突则不打标。 */
+function attachCityCode(list, meta) {
+  if (!Array.isArray(list)) return list;
+  if (!meta || !meta.code) return list;
+  const mn = clean(meta.name) || '';
+  if (!mn) return list;
+  const mp = clean(meta.province) || '';
+  return list.map(x => {
+    if (!x || typeof x !== 'object') return x;
+    const xn = clean(x.name) || '';
+    if (xn !== mn) return x;
+    if (mp && x.admin1) {
+      const xa = clean(x.admin1) || '';
+      if (xa && !xa.includes(mp) && !mp.includes(xa)) return x;
+    }
+    return Object.assign({}, x, { code: meta.code });
+  });
+}
+
 /* ---------------- 地点搜索：双源并行合并 + 智能排序 ----------------
    两源并行（Nominatim 慢/挂不再串行拖住 Open-Meteo）；都有结果时合并排序，
    只有一源可用时也能给出结果；全失败才抛错（由调用方转友好提示）。
@@ -348,5 +383,5 @@ function friendlyNetError(e) {
 
 module.exports = {
   UA, got, clean, parseNominatim, parseOpenMeteoGeo,
-  rankPlaces, searchPlaces, aggregateIp, locateByIp, reverseGeo, friendlyNetError
+  rankPlaces, attachCityCode, searchPlaces, aggregateIp, locateByIp, reverseGeo, friendlyNetError
 };

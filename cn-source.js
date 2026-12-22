@@ -175,9 +175,18 @@ function extractVar(text, varName) {
 /* ---------------- weather_index：实况 + 官方预警 + 生活指数 ---------------- */
 async function fetchIndex(code) {
   if (!/^\d{5,12}$/.test(String(code || ''))) throw new Error('bad city code');
-  const t = await got('https://d1.weather.com.cn/weather_index/' + code + '.html', 10000, { headers: WCN_HEADERS, text: true }, 1);
+  // tries=2：d1 偶发瞬断/5xx/超时由网络层短退避重试一次，避免国内实况/预警/dataZS 整周期缺失
+  const t = await got('https://d1.weather.com.cn/weather_index/' + code + '.html', 10000, { headers: WCN_HEADERS, text: true }, 2);
   const j = s => { const raw = extractVar(t, s); return raw ? JSON.parse(raw) : null; };
   return { sk: j('dataSK'), alarm: j('alarmDZ'), zs: j('dataZS'), dz: j('cityDZ') };
+}
+
+/* 实况是否含可用天气信号（天气码或中文天气描述至少一项非空）——
+   缺测时不得经 wmoFromCn 兜底值 3(阴) 覆盖 Open-Meteo */
+function hasWeatherData(sk) {
+  if (!sk) return false;
+  return String(sk.weathercode == null ? '' : sk.weathercode).trim() !== ''
+    || String(sk.weather == null ? '' : sk.weather).trim() !== '';
 }
 
 /* ---------------- itboy 7 天聚合（⚠️ 必须 http） ---------------- */
@@ -196,7 +205,7 @@ function normalize(idx, itb) {
   const sk = idx && idx.sk;
   if (sk) {
     // 实况天气码/文字都缺失时不能拿 wmoFromCn 的兜底值 3(阴) 覆盖 Open-Meteo 的数值（缺数据 ≠ 阴天）
-    const hasWeather = String(sk.weathercode || '').trim() !== '' || String(sk.weather || '').trim() !== '';
+    const hasWeather = hasWeatherData(sk);
     const { wmo, isDay } = hasWeather ? wmoFromCn(sk.weathercode, sk.weather) : { wmo: null, isDay: null };
     out.city = sk.cityname || '';
     out.code = sk.city || '';
@@ -318,4 +327,4 @@ function mergeCn(w, air, cn) {
   return sources;
 }
 
-module.exports = { searchCityMeta, searchCityCode, fetchIndex, fetchItboy, fetchCn, normalize, mergeCn, wmoFromCn };
+module.exports = { searchCityMeta, searchCityCode, fetchIndex, fetchItboy, fetchCn, normalize, mergeCn, wmoFromCn, hasWeatherData };

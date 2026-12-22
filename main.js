@@ -14,7 +14,7 @@ if (SHOT_MODE) {
 }
 
 // 网络抓取（网络层故障自动重试）/ 地名解析 / 地点搜索（Nominatim + Open-Meteo 双源兜底）
-const { got, clean, parseNominatim, searchPlaces, rankPlaces, locateByIp, reverseGeo, friendlyNetError } = require('./geo.js');
+const { got, clean, parseNominatim, searchPlaces, rankPlaces, attachCityCode, locateByIp, reverseGeo, friendlyNetError } = require('./geo.js');
 // 外链白名单（数据卡 → 网页详情跳转）
 const { openExternalSafely } = require('./ext-guard.js');
 // 主进程安全/稳定性纯逻辑（可被 tests/unit 直接单测）
@@ -26,6 +26,7 @@ const { createKeyedInflight } = require('./lib/inflight.js');
 const { createLastGood } = require('./lib/last-good.js');
 const { dockTarget, computeDockRestore } = require('./lib/dock-geom.js');
 const { archiveRanges } = require('./lib/time-utils.js');
+const { buildWeatherFromSources } = require('./lib/weather-core.js');
 
 /* ---------------- 设置持久化 ---------------- */
 let win = null;
@@ -120,33 +121,13 @@ function migrateLocations() {
 /* ---------------- 天气 / 空气质量 ----------------
    国内源优先合并（2026-11 换源）：实况/7 天/日出日落/空气 pm 走中国天气网 + itboy，
    逐时/分钟级/UV/花粉等国内无免密钥源的字段仍由 Open-Meteo 提供；
-   国内源失败自动整体降级 Open-Meteo（返回结构里 sources 如实标注各段来源）。 */
+   国内源失败自动整体降级 Open-Meteo（返回结构里 sources 如实标注各段来源）。
+   cnFallbackWeather / 兜底合并纯逻辑在 lib/weather-core.js，便于 tests/unit 直接回归。 */
 const cnSrc = require('./cn-source.js');
 // 全源失败时续用「同一地点」上一份好数据（带 stale 标记），避免界面整屏空白；
 // 必须按地点分桶：否则 A 城失败会拿 B 城旧数据顶在 A 城标题下（跨城串数据）。
 const lastGoodWeather = createLastGood(16); // coordKey -> result
 function goodWeatherKey(lat, lon) { return `${Number(lat).toFixed(4)},${Number(lon).toFixed(4)}`; }
-/* OM 天气整体不可用时的最小同构骨架：国内源实况/7 天仍可单独出图。
-   逐时/分钟级等国内无源字段留空数组（渲染层逐模块隔离，只留空那一块，不再整屏停摆）。 */
-function cnFallbackWeather(cn) {
-  const c = Object.assign({}, cn.current || {});
-  if (!Number.isFinite(c.temperature_2m)) c.temperature_2m = 0;
-  if (!Number.isFinite(c.apparent_temperature)) c.apparent_temperature = c.temperature_2m;
-  ['relative_humidity_2m', 'wind_speed_10m', 'wind_direction_10m', 'pressure_msl', 'weather_code']
-    .forEach(k => { if (!Number.isFinite(c[k])) c[k] = 0; });
-  if (c.is_day == null) c.is_day = 1;
-  return {
-    current: c,
-    daily: cn.daily || { time: [], weather_code: [], temperature_2m_max: [], temperature_2m_min: [], sunrise: [], sunset: [] },
-    hourly: {
-      time: [], weather_code: [], temperature_2m: [], apparent_temperature: [],
-      precipitation_probability: [], precipitation: [], is_day: [], uv_index: [],
-      wind_speed_10m: [], wind_direction_10m: [], relative_humidity_2m: [], visibility: [],
-      cloud_cover_low: [], cloud_cover_mid: [], cloud_cover_high: [], pressure_msl: []
-    },
-    minutely_15: null
-  };
-}
 async function fetchWeather(lat, lon, name, code) {
   const f = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
     `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,weather_code,` +
@@ -167,13 +148,8 @@ async function fetchWeather(lat, lon, name, code) {
     Promise.all([got(f, 15000).catch(() => null), got(a, 15000).catch(() => null)]),
     (name || code) ? cnSrc.fetchCn(name, code).catch(() => null) : Promise.resolve(null)
   ]);
-  const omOK = !!omPair[0];
-  let [w, q] = omPair;
-  // 反向降级：此前 OM 天气一挂 Promise.all 就整体 reject，国内源已成功的数据也全丢
-  if (!w && cn && (cn.current || cn.daily)) {
-    w = cnFallbackWeather(cn);
-    if (!q && cn.air) q = { current: { pm2_5: cn.air.pm2_5, pm10: cn.air.pm10 }, hourly: { time: [] } };
-  }
+  const merged = buildWeatherFromSources(omPair[0], omPair[1], cn, cnSrc.mergeCn);
+  const w = merged.w, q = merged.q;
   // 所有源都失败：绝不能返回「成功形状 + weather:null」（UI 会整屏空掉）。
   // 有上一份好数据就带 stale 标记续用并保持原始 fetchedAt；首次启动则明确报错，交给失败退避。
   if (!w) {
@@ -181,14 +157,7 @@ async function fetchWeather(lat, lon, name, code) {
     if (prev) return Object.assign({}, prev, { stale: true });
     throw new Error('天气数据源均不可用，请稍后重试');
   }
-  const sources = cnSrc.mergeCn(w, q, cn);
-  if (!omOK) {
-    // 来源标注如实：没有 OM 就别把逐时/分钟级标成 Open-Meteo
-    sources.hourly = '暂不可用'; sources.minutely = '暂不可用';
-    if (!cn || !cn.current) sources.current = '暂不可用';
-    if (!cn || !cn.daily) sources.daily = '暂不可用';
-    if (!omPair[1]) sources.air = cn && cn.air ? 'itboy 聚合（仅 PM）' : '暂不可用';
-  }
+  const sources = merged.sources;
   const result = { weather: w, air: q, fetchedAt: Date.now(), sources, cnAlerts: cn ? cn.alerts : [], cnZs: cn ? cn.zs : null };
   lastGoodWeather.set(goodWeatherKey(lat, lon), result);
   return result;
@@ -196,26 +165,47 @@ async function fetchWeather(lat, lon, name, code) {
 
 /* ---------------- 历史气候（open-meteo archive，24h 缓存） ----------------
    两路数据：hist=近10年「今天」均温（常年对比/去年今天），recent=近35天降水（周月统计） */
-const archiveCache = new Map(); // key -> { ts, data }（按地点分桶，旧城迟到回包不再挤掉新城缓存）
+const archiveCache = new Map(); // key -> { ts, ttl, data }（按地点分桶，旧城迟到回包不再挤掉新城缓存）
+const archiveFail = new Map(); // key -> ts（总失败 2 分钟短负缓存，避免抖动期反复打 archive-api）
+const archiveInflight = createKeyedInflight(); // 同坐标并发归档请求共享一次网络回包
+const ARCHIVE_TTL = 24 * 3600 * 1000;
+const ARCHIVE_FAIL_TTL = 2 * 60 * 1000;
 async function fetchArchive(lat, lon) {
-  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const key = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}`;
   const hit = archiveCache.get(key);
-  if (hit && Date.now() - hit.ts < 24 * 3600 * 1000 && hit.data) return hit.data;
-  const now = new Date();
-  // 按本地日历日做加减（修复：旧实现用 864e5 固定毫秒与 toISOString UTC 日期，
-  // 跨时区/跨午夜/DST 会偏一天，2/29 还会生成非闰年非法 end_date）。
-  const ranges = archiveRanges(now);
-  const histUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
-    `&start_date=${ranges.hist.start}&end_date=${ranges.hist.end}` +
-    `&daily=temperature_2m_mean&timezone=auto`;
-  const recentUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
-    `&start_date=${ranges.recent.start}&end_date=${ranges.recent.end}` +
-    `&daily=precipitation_sum&timezone=auto`;
-  const [hist, recent] = await Promise.all([got(histUrl, 20000), got(recentUrl, 20000).catch(() => null)]);
-  const data = { hist, recent, fetchedAt: Date.now() };
-  archiveCache.set(key, { ts: Date.now(), data });
-  if (archiveCache.size > 12) archiveCache.delete(archiveCache.keys().next().value); // 常驻应用缓存不无限增长
-  return data;
+  if (hit && hit.data && Date.now() - hit.ts < (hit.ttl || ARCHIVE_TTL)) return hit.data;
+  const failAt = archiveFail.get(key);
+  if (failAt && Date.now() - failAt < ARCHIVE_FAIL_TTL) return null;
+  return archiveInflight.run(key, async () => {
+    const hit2 = archiveCache.get(key);
+    if (hit2 && hit2.data && Date.now() - hit2.ts < (hit2.ttl || ARCHIVE_TTL)) return hit2.data;
+    const fail2 = archiveFail.get(key);
+    if (fail2 && Date.now() - fail2 < ARCHIVE_FAIL_TTL) return null;
+    try {
+      const now = new Date();
+      // 按本地日历日做加减（修复：旧实现用 864e5 固定毫秒与 toISOString UTC 日期，
+      // 跨时区/跨午夜/DST 会偏一天，2/29 还会生成非闰年非法 end_date）。
+      const ranges = archiveRanges(now);
+      const histUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
+        `&start_date=${ranges.hist.start}&end_date=${ranges.hist.end}` +
+        `&daily=temperature_2m_mean&timezone=auto`;
+      const recentUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}` +
+        `&start_date=${ranges.recent.start}&end_date=${ranges.recent.end}` +
+        `&daily=precipitation_sum&timezone=auto`;
+      const [hist, recent] = await Promise.all([got(histUrl, 20000), got(recentUrl, 20000).catch(() => null)]);
+      const data = { hist, recent, fetchedAt: Date.now() };
+      // 两段齐全缓存 24h；仅一段成功只缓存 2 分钟，缺的那段下一轮可及时补齐
+      const ttl = hist && recent ? ARCHIVE_TTL : ARCHIVE_FAIL_TTL;
+      archiveCache.set(key, { ts: Date.now(), ttl, data });
+      archiveFail.delete(key);
+      if (archiveCache.size > 12) archiveCache.delete(archiveCache.keys().next().value); // 常驻应用缓存不无限增长
+      return data;
+    } catch (e) {
+      archiveFail.set(key, Date.now());
+      if (archiveFail.size > 24) archiveFail.delete(archiveFail.keys().next().value);
+      return null;
+    }
+  });
 }
 
 /* ---------------- 降水雷达帧索引（RainViewer，失败返回 null 优雅降级） ---------------- */
@@ -247,9 +237,12 @@ async function fetchCityCurrent(lat, lon, name, code) {
     try {
       const cd = code || await cnSrc.searchCityCode(name);
       const idx = cd ? await cnSrc.fetchIndex(cd) : null;
-      const wmo = idx && idx.sk ? cnSrc.wmoFromCn(idx.sk.weathercode, idx.sk.weather) : null;
-      const t = idx && idx.sk ? parseFloat(idx.sk.temp) : null;
-      if (wmo && Number.isFinite(t)) {
+      const sk = idx && idx.sk;
+      // 与 cn-source.js normalize 一致：缺有效天气描述/天气码时不得经 wmoFromCn 兜底伪造 WMO 3（阴）
+      const hasWeather = cnSrc.hasWeatherData(sk);
+      const wmo = hasWeather ? cnSrc.wmoFromCn(sk.weathercode, sk.weather) : null;
+      const t = sk ? parseFloat(sk.temp) : null;
+      if (hasWeather && wmo && Number.isFinite(t)) {
         return {
           current: { temperature_2m: t, weather_code: wmo.wmo, is_day: wmo.isDay },
           source: 'cn'
@@ -745,16 +738,18 @@ function registerIpc() {
         searchPlaces(kw),
         cnSrc.searchCityMeta(kw).catch(() => null)
       ]);
+      let results = list;
       if (meta && meta.pinyin) {
         const hit = list.find(x => (clean(x.name) || '') === (clean(meta.name) || '')
           && (!meta.province || !x.admin1
             || x.admin1.includes(clean(meta.province)) || clean(meta.province).includes(x.admin1)));
         if (!hit) {
           const extra = await searchPlaces(kw, { pinyin: meta.pinyin, hint: meta }).catch(() => []);
-          return rankPlaces([...list, ...extra], kw, { hint: meta });
+          results = rankPlaces([...list, ...extra], kw, { hint: meta });
         }
       }
-      return list;
+      // 名称匹配的候选直接回填国内城市码，后续保存地点可持久化 code
+      return attachCityCode(results, meta);
     } catch (err) { return { error: friendlyNetError(err) }; }
   });
 

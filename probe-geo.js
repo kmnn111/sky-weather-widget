@@ -2,7 +2,8 @@
 /**
  * geo.js 自检（node probe-geo.js 直接跑，无需启动 Electron）
  * 覆盖：① parseNominatim 回归（直辖市/省市链/新区）② parseOpenMeteoGeo 映射
- *      ③ searchPlaces 真实双源搜索 ④ got() 网络层故障自动重试 ⑤ HTTP 错误不重试
+ *      ③ searchPlaces 真实双源搜索 ④ got() 网络层故障自动重试
+ *      ⑤ 瞬时失败（5xx/429/超时）退避重试一次，确定性 4xx（404）不重试
  *      ⑥ rankPlaces 智能排序（同名小村镇不压过真区县市 + 拼音召回汉化 + 就近偏置）
  *      ⑦ aggregateIp IP 投票聚合 ⑧ 拼音召回实测（「慈溪」必须搜出浙江，不许广西/安徽小村）
  */
@@ -56,16 +57,25 @@ const check = (name, cond, extra) => {
     check('got-retry', calls === 2 && r.ok === 1, { calls, r });
   } catch (e) { check('got-retry', false, { calls, err: String(e.message) }); }
 
-  /* ⑤ HTTP 状态错误不重试（429 等直接抛出，避免加重限流） */
+  /* ⑤ 429 限流：带短退避重试一次，仍失败再抛出 */
   calls = 0;
   global.fetch = async () => { calls++; return { ok: false, status: 429 }; };
   try {
     await got('https://example.invalid/x', 3000);
-    check('got-no-retry-on-http', false, { calls });
+    check('got-retry-on-http', false, { calls });
   } catch (e) {
-    check('got-no-retry-on-http', calls === 1 && /HTTP 429/.test(e.message), { calls, err: e.message });
+    check('got-retry-on-http', calls === 2 && /HTTP 429/.test(e.message), { calls, err: e.message });
   }
-  /* 超时中断也不重试 */
+  /* 404 等确定性 4xx 不重试（重试也不会变好） */
+  calls = 0;
+  global.fetch = async () => { calls++; return { ok: false, status: 404 }; };
+  try {
+    await got('https://example.invalid/x', 3000);
+    check('got-no-retry-404', false, { calls });
+  } catch (e) {
+    check('got-no-retry-404', calls === 1 && /HTTP 404/.test(e.message), { calls, err: e.message });
+  }
+  /* 超时 AbortError：退避重试一次，两次都超时则抛出 */
   calls = 0;
   global.fetch = (u, o) => new Promise((_, rej) => {
     calls++;
@@ -73,11 +83,11 @@ const check = (name, cond, extra) => {
   });
   try {
     await got('https://example.invalid/x', 300);
-    check('got-no-retry-on-abort', false, { calls });
+    check('got-retry-on-abort', false, { calls });
   } catch (e) {
-    check('got-no-retry-on-abort', calls === 1, { calls });
+    check('got-retry-on-abort', calls === 2, { calls });
   }
-  /* 半开连接：响应头已到但 body 永不送达——超时必须覆盖读体阶段，不能永久悬挂 */
+  /* 半开连接：响应头已到但 body 永不送达——超时覆盖读体阶段并重试一次，不能永久悬挂 */
   calls = 0;
   global.fetch = (_u, o) => {
     calls++;
@@ -92,7 +102,7 @@ const check = (name, cond, extra) => {
     await got('https://example.invalid/slow-body', 150);
     check('got-body-timeout', false, { calls });
   } catch (e) {
-    check('got-body-timeout', calls === 1, { calls, name: e.name });
+    check('got-body-timeout', calls === 2, { calls, name: e.name });
   }
   global.fetch = realFetch;
 

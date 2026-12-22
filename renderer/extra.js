@@ -138,6 +138,16 @@
     for (let k = 0; k < times.length; k++) if (times[k] >= key) return Math.max(0, k - 1);
     return times.length - 1;
   }
+  // 分钟级 15min 槽位：按目标城市墙钟定位当前槽位（不固定从索引 0 / 当天 00:00 扫描）
+  function minutelyStartIdx(m, now) {
+    const times = (m && Array.isArray(m.time)) ? m.time : [];
+    if (!times.length) return 0;
+    const p2 = v => String(v).padStart(2, '0');
+    const nowStr = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}T${p2(now.getHours())}:${p2(Math.floor(now.getMinutes() / 15) * 15)}`;
+    let idx = times.indexOf(nowStr);
+    if (idx < 0) idx = times.findIndex(t => t >= nowStr);
+    return idx < 0 ? times.length : idx;
+  }
 
   /* ===================== 图标（内联 SVG，随卡片轻动画） ===================== */
   const ICO = {
@@ -169,7 +179,7 @@
   };
 
   /* ===================== 批1：实时天气增强 ===================== */
-  function renderReal(w, air) {
+  function renderReal(w, air, cnZs) {
     // — 紫外线 —
     const h = w.hourly, now = hourIdx(h.time);
     const uvCur = numOrNull(h.uv_index && h.uv_index[now]);
@@ -191,27 +201,61 @@
     const polEl = $('modPollen');
     if (polEl) {
       const ah = air && air.hourly;
+      const POLLEN = [
+        ['alder_pollen', '桤木花粉'],
+        ['birch_pollen', '桦树花粉'],
+        ['grass_pollen', '草花粉'],
+        ['ragweed_pollen', '豚草花粉']
+      ];
       let vals = [];
-      if (ah && ['birch_pollen', 'grass_pollen', 'ragweed_pollen'].every(k => Array.isArray(ah[k]))) {
+      if (ah) {
         const pi = hourIdx(ah.time);
-        vals = [
-          ['桦树花粉', numOrNull(ah.birch_pollen[pi])],
-          ['草花粉', numOrNull(ah.grass_pollen[pi])],
-          ['豚草花粉', numOrNull(ah.ragweed_pollen[pi])]
-        ].filter(x => x[1] !== null);
+        // 任意有效子集均可渲染（不要求 4 个数组齐全，只要至少 1 项当前槽位有有效数值）
+        for (const [key, name] of POLLEN) {
+          if (!Array.isArray(ah[key])) continue;
+          const v = numOrNull(ah[key][pi]);
+          if (v !== null) vals.push([name, v]);
+        }
       }
-      const worst = vals.length ? vals.reduce((a, b) => b[1] > a[1] ? b : a) : null;
-      const wl = worst ? pollenLevel(worst[1]) : null;
-      polEl.querySelector('.x-body').innerHTML = vals.length ? (
-        vals.map(([nm, v]) => {
-          const l = pollenLevel(v);
-          return `<div class="x-prow"><span>${nm}</span><span class="x-plv">${l.lv}</span></div>` +
-            `<div class="x-track"><i class="fill ${l.tone}" style="width:${l.pct}%"></i></div>`;
-        }).join('') +
-        `<div class="x-adv">${wl && wl.tone ? '过敏人群外出建议戴口罩' : '花粉浓度不高，可放心活动'}</div>`
-      ) : '<div class="x-adv">花粉数据暂不可用</div>';
-      polEl.querySelector('.x-badge-slot').innerHTML = wl ? badge(worst[0].slice(0, 2) + ' ' + wl.lv, wl.tone) : badge('数据缺失', '');
-      setLv(polEl, wl ? Math.max(1, Math.min(5, Math.ceil((wl.pct || 0) / 20))) : 0);
+      const agHint = cnZs && cnZs.ag_hint != null ? String(cnZs.ag_hint).trim() : '';
+      const agDesc = cnZs && cnZs.ag_des_s != null ? String(cnZs.ag_des_s).trim() : '';
+      const hasAg = !!(agHint || agDesc);
+      if (vals.length) {
+        const worst = vals.reduce((a, b) => b[1] > a[1] ? b : a);
+        const wl = pollenLevel(worst[1]);
+        polEl.querySelector('.x-body').innerHTML =
+          vals.map(([nm, v]) => {
+            const l = pollenLevel(v);
+            return `<div class="x-prow"><span>${nm}</span><span class="x-plv">${l.lv}</span></div>` +
+              `<div class="x-track"><i class="fill ${l.tone}" style="width:${l.pct}%"></i></div>`;
+          }).join('') +
+          `<div class="x-adv">${wl.tone ? '过敏人群外出建议戴口罩' : '花粉浓度不高，可放心活动'}</div>`;
+        polEl.querySelector('.x-badge-slot').innerHTML = badge(worst[0].slice(0, 2) + ' ' + wl.lv, wl.tone);
+        setLv(polEl, Math.max(1, Math.min(5, Math.ceil((wl.pct || 0) / 20))));
+      } else if (hasAg) {
+        // 中国天气网 dataZS 过敏指数定性兜底：不伪装成粒/m³ 数值进度条
+        const agTone = /较易发/.test(agHint) ? 'warn'
+          : (/极易发/.test(agHint) || (/易发/.test(agHint) && !/不易发/.test(agHint))) ? 'bad' : '';
+        const agLv = /极易发/.test(agHint) ? 5
+          : /不易发/.test(agHint) ? (/极不易发/.test(agHint) ? 1 : 2)
+            : /较易发/.test(agHint) ? 3
+              : /易发/.test(agHint) ? 4 : 1;
+        polEl.querySelector('.x-body').innerHTML =
+          `<div class="x-val">${esc(agHint || '过敏指数')}</div>` +
+          (agDesc ? `<div class="x-sub">${esc(agDesc)}</div>` : '') +
+          `<div class="x-adv">来源：中国天气网 · 过敏指数</div>`;
+        polEl.querySelector('.x-badge-slot').innerHTML = badge(agHint || '过敏指数', agTone);
+        setLv(polEl, agLv);
+      } else if (ah) {
+        // 接口已返回空气结构但该区域无花粉字段/数值：暂无监测覆盖
+        polEl.querySelector('.x-body').innerHTML = '<div class="x-adv">该地区暂无花粉监测</div>';
+        polEl.querySelector('.x-badge-slot').innerHTML = badge('暂无覆盖', '');
+        setLv(polEl, 0);
+      } else {
+        polEl.querySelector('.x-body').innerHTML = '<div class="x-adv">花粉数据暂不可用</div>';
+        polEl.querySelector('.x-badge-slot').innerHTML = badge('数据缺失', '');
+        setLv(polEl, 0);
+      }
     }
     // — 风力罗盘 —
     const wdEl = $('modWind');
@@ -315,19 +359,43 @@
   }
 
   /* ===================== 批3：日月与气候 ===================== */
-  // 历史气候缓存（渲染层留一份，archive IPC 主进程也有 24h 缓存）
+  // 历史气候缓存（渲染层留一份，archive IPC 主进程也有 24h 缓存 + 2min 失败负缓存）
+  const ARCHIVE_FAIL_TTL = 2 * 60 * 1000;
   let archiveData = null, archiveKey = '', archiveSeq = 0;
+  let archiveStatus = { key: '', state: 'idle', ts: 0 }; // state: idle | loading | ok | failed
+  function archiveViewState() {
+    const key = curLoc ? curLoc.lat + ',' + curLoc.lon : (archiveStatus.key || archiveKey);
+    const failed = archiveStatus.key === key && archiveStatus.state === 'failed';
+    const have = archiveData && archiveKey === key ? archiveData : null;
+    return { key, failed, have };
+  }
   async function ensureArchive(loc) {
     if (!loc) return null;
     const key = loc.lat + ',' + loc.lon;
     // 缓存必须带地点键：否则切城后历史均值/降水统计永久用旧城市
     if (archiveData && archiveKey === key) return archiveData;
+    // 短失败态：2 分钟内不重复打归档请求，界面显示「暂不可用」而非永久「加载中…」
+    if (archiveStatus.key === key && archiveStatus.state === 'failed' && Date.now() - archiveStatus.ts < ARCHIVE_FAIL_TTL) return null;
     const seq = ++archiveSeq;
-    const data = await sky.fetchArchive(loc.lat, loc.lon);
-    if (seq !== archiveSeq) return archiveData; // 旧地点的迟到回包作废
-    archiveKey = key;
-    archiveData = data;
-    return data;
+    archiveStatus = { key, state: 'loading', ts: Date.now() };
+    try {
+      const data = await sky.fetchArchive(loc.lat, loc.lon);
+      if (seq !== archiveSeq) return archiveData; // 旧地点的迟到回包作废
+      if (!data || (!data.hist && !data.recent)) {
+        if (archiveKey !== key) { archiveData = null; archiveKey = ''; }
+        archiveStatus = { key, state: 'failed', ts: Date.now() };
+        return null;
+      }
+      archiveKey = key;
+      archiveData = data;
+      archiveStatus = { key, state: 'ok', ts: Date.now() };
+      return data;
+    } catch (e) {
+      if (seq !== archiveSeq) return archiveData;
+      if (archiveKey !== key) { archiveData = null; archiveKey = ''; }
+      archiveStatus = { key, state: 'failed', ts: Date.now() };
+      return null;
+    }
   }
   function renderMoon() {
     const el = $('modMoon');
@@ -363,13 +431,18 @@
     if (!el) return;
     const body = el.querySelector('.x-body');
     const w = window.__extraWeather;
-    if (!archiveData || !archiveData.hist || !w) {
+    const { failed, have } = archiveViewState();
+    if (failed || (have && !have.hist)) {
+      body.innerHTML = '<div class="x-adv">历史数据暂不可用</div>';
+      return;
+    }
+    if (!have || !w) {
       body.innerHTML = '<div class="x-adv">历史气候数据加载中…</div>';
       return;
     }
     const now = (U() && U().cityNow) ? U().cityNow(w) : new Date();
     const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const hd = archiveData.hist.daily || {};
+    const hd = have.hist.daily || {};
     const times = hd.time || [], means = hd.temperature_2m_mean || [];
     const same = [];
     let lastYear = null;
@@ -411,11 +484,16 @@
     if (!el) return;
     const body = el.querySelector('.x-body');
     const w = window.__extraWeather;
-    if (!archiveData || !archiveData.recent || !w) {
+    const { failed, have } = archiveViewState();
+    if (failed || (have && !have.recent)) {
+      body.innerHTML = '<div class="x-adv">降水统计暂不可用</div>';
+      return;
+    }
+    if (!have || !w) {
       body.innerHTML = '<div class="x-adv">降水统计加载中…</div>';
       return;
     }
-    const rd = archiveData.recent.daily || {};
+    const rd = have.recent.daily || {};
     const rTimes = rd.time || [], rSum = rd.precipitation_sum || [];
     // 近 7 天 = archive 尾 6 天 + 今天（预报实况）
     const days = [];
@@ -611,24 +689,23 @@
   function rainTipText() {
     const w = window.__extraWeather;
     const m = w && w.minutely_15;
-    if (!m || !m.time || !m.time.length || !m.precipitation) return '';
+    if (!m || !Array.isArray(m.time) || !m.time.length || !Array.isArray(m.precipitation)) return '';
     const now = (U() && U().cityNow) ? U().cityNow(w) : new Date();
-    const p2 = v => String(v).padStart(2, '0');
-    const nowStr = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}T${p2(now.getHours())}:${p2(Math.floor(now.getMinutes() / 15) * 15)}`;
-    let idx = m.time.indexOf(nowStr);
-    if (idx < 0) idx = m.time.findIndex(t => t >= nowStr);
-    if (idx < 0) idx = 0;
+    const idx = minutelyStartIdx(m, now);
     const slots = [];
     for (let i = idx; i < Math.min(idx + 8, m.time.length); i++) {
-      slots.push({ p: Number(m.precipitation[i]) || 0, code: Number((m.weather_code || [])[i]) || 0 });
+      const p = numOrNull(m.precipitation[i]);
+      const code = numOrNull((m.weather_code || [])[i]);
+      slots.push({ p, missing: p === null, code });
     }
     if (!slots.length) return '';
-    const isSnowCode = c => (c >= 70 && c <= 77) || c === 85 || c === 86;
-    const firstWet = slots.findIndex(s => s.p > 0.05);
-    if (firstWet === -1) return '未来两小时不会下雨，您可以放心出门~';
+    if (slots.every(s => s.missing)) return ''; // 全缺测不冒充「不会下雨」
+    const isSnowCode = c => c !== null && ((c >= 70 && c <= 77) || c === 85 || c === 86);
+    const firstWet = slots.findIndex(s => !s.missing && s.p > 0.05);
+    if (firstWet === -1) return slots.some(s => s.missing) ? '' : '未来两小时不会下雨，您可以放心出门~';
     const snow = isSnowCode(slots[firstWet].code);
     if (firstWet === 0) {
-      const stop = slots.findIndex((s, i) => i > 0 && s.p <= 0.05);
+      const stop = slots.findIndex((s, i) => i > 0 && !s.missing && s.p <= 0.05);
       if (stop === -1) return snow ? '未来两小时持续下雪，注意防滑保暖~' : '未来两小时持续有雨，出门记得带伞~';
       return snow ? `雪约 ${stop * 15} 分钟后停，注意防滑~` : `雨约 ${stop * 15} 分钟后停~`;
     }
@@ -846,29 +923,40 @@
       let hit = false, why = '';
       if (a2.type === 'rain') {
         const m15 = w.minutely_15;
-        if (m15 && m15.precipitation) {
+        if (m15 && Array.isArray(m15.time) && m15.time.length && Array.isArray(m15.precipitation)) {
+          const nowCity = (U() && U().cityNow) ? U().cityNow(w) : new Date();
+          const start = minutelyStartIdx(m15, nowCity);
           const lead = Math.max(15, Number(a2.lead) || 60);
-          const n = Math.min(m15.precipitation.length, Math.ceil(lead / 15));
-          for (let i = 0; i < n; i++) {
-            if ((Number(m15.precipitation[i]) || 0) >= Math.max(0.1, Number(a2.threshold) || 0.1)) {
-              hit = true; why = `${i * 15 + 15} 分钟内有雨，记得带伞`;
+          const n = Math.max(0, Math.min(m15.precipitation.length - start, Math.ceil(lead / 15)));
+          const threshold = Math.max(0.1, Number(a2.threshold) || 0.1);
+          for (let k = 0; k < n; k++) {
+            const p = numOrNull(m15.precipitation[start + k]);
+            if (p !== null && p >= threshold) {
+              hit = true; why = `${(k + 1) * 15} 分钟内有雨，记得带伞`;
               break;
             }
           }
         }
       } else if (a2.type === 'tempBelow') {
-        const t = Number(w.current.temperature_2m);
-        if (t <= Number(a2.threshold)) { hit = true; why = `当前 ${tC(t)}，注意加衣`; }
+        const t = numOrNull(w.current && w.current.temperature_2m);
+        const th = Number(a2.threshold);
+        if (t !== null && Number.isFinite(th) && t <= th) { hit = true; why = `当前 ${tC(t)}，注意加衣`; }
       } else if (a2.type === 'tempAbove') {
-        const t = Number(w.current.temperature_2m);
-        if (t >= Number(a2.threshold)) { hit = true; why = `当前 ${tC(t)}，注意防暑`; }
+        const t = numOrNull(w.current && w.current.temperature_2m);
+        const th = Number(a2.threshold);
+        if (t !== null && Number.isFinite(th) && t >= th) { hit = true; why = `当前 ${tC(t)}，注意防暑`; }
       } else if (a2.type === 'uv') {
-        const u = Number(w.daily.uv_index_max && w.daily.uv_index_max[0]) || 0;
-        if (u >= Number(a2.threshold)) { hit = true; why = `今日 UV ${Math.round(u)}，注意防晒`; }
+        const u = numOrNull(w.daily && w.daily.uv_index_max && w.daily.uv_index_max[0]);
+        const th = Number(a2.threshold);
+        if (u !== null && Number.isFinite(th) && u >= th) { hit = true; why = `今日 UV ${Math.round(u)}，注意防晒`; }
       } else if (a2.type === 'wind') {
         // 阈值以 m/s 存储，OM 实况是 km/h：必须换算后再比较（此前直接比，提醒过早触发）
-        const s = (Number(w.current.wind_speed_10m) || 0) / 3.6;
-        if (s >= Number(a2.threshold)) { hit = true; why = `风速 ${wThr(s)}，注意防风`; }
+        const raw = numOrNull(w.current && w.current.wind_speed_10m);
+        const th = Number(a2.threshold);
+        if (raw !== null && Number.isFinite(th)) {
+          const s = raw / 3.6;
+          if (s >= th) { hit = true; why = `风速 ${wThr(s)}，注意防风`; }
+        }
       }
       if (hit) {
         alertFired[a2.id] = now;
@@ -1000,7 +1088,7 @@
     if (!data || !data.weather) return;
     const keyAtCall = loc ? loc.lat + ',' + loc.lon : '';
     const stillSame = () => (curLoc ? curLoc.lat + ',' + curLoc.lon : '') === keyAtCall;
-    safeX('real', () => renderReal(data.weather, data.air));
+    safeX('real', () => renderReal(data.weather, data.air, data.cnZs));
     safeX('life4', () => renderLife4(data.weather));
     safeX('moon', renderMoon);
     safeX('history', renderHistory);
@@ -1013,7 +1101,8 @@
     // 懒加载：仅在对应模块开启时拉重资源（回包须校验城市未变，且吞掉拒绝避免 unhandled）
     const m = (settings && settings.modules) || {};
     const on = k => m[k] !== false;
-    if (on('moon') || on('history') || on('precipstat')) {
+    // 月相纯本地推算无需 Archive；仅历史对比/降水统计才懒加载归档
+    if (on('history') || on('precipstat')) {
       ensureArchive(loc).then(() => {
         if (!stillSame()) return;
         safeX('history-lazy', renderHistory);
@@ -1086,6 +1175,7 @@
   window.Extra = {
     renderAll, renderCities, refreshCities, renderRadar, ensureRadar, ensureArchive, paintShare,
     moonInfo, uvLevel, dressIndex, beaufort, visLevel, hourIdx, washIndex, dryIndex, coldIndex, condMini,
+    _test: { renderReal, evalAlerts, rainTipText, minutelyStartIdx, renderHistory, renderPrecipStat, archiveViewState },
     dispose() {
       if (radar.timer) { clearInterval(radar.timer); radar.timer = null; }
       radar.syncTimer = null;
